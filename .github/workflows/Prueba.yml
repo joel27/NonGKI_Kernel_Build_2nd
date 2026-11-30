@@ -193,7 +193,6 @@ env:
     -d KSU_SUSFS_SPOOF_UNAME -d KSU_SUSFS_OPEN_REDIRECT -d KSU_SUSFS_SUS_MAP
     -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
     -d KSU_SUSFS_ENABLE_LOG
-
   # ── NoMount (setup.sh de maxsteeel) ─────────────────────────────────
   NOMOUNT_SETUP_URL: "https://raw.githubusercontent.com/maxsteeel/nomount/refs/heads/dev/kernel/setup.sh"
 
@@ -237,7 +236,6 @@ env:
     -Wno-compare-distinct-pointer-types -Wno-void-pointer-to-int-cast -Wno-array-parameter
     -Wno-declaration-after-statement -Wno-sometimes-uninitialized -Wno-misleading-indentation
     -Wno-fortify-source -Wno-macro-redefined
-
 jobs:
   build-kernel:
     name: Xiaomi11U HyperOS (${{ inputs.root_mode }})
@@ -259,7 +257,6 @@ jobs:
             KSU-Susfs|KSU|Vanilla) ;;
             *) echo "::error::root_mode no válido: '$ROOT_MODE' (usa KSU-Susfs, KSU o Vanilla)"; exit 1 ;;
           esac
-
       - name: ⏰ Checkout repository
         id: checkout
         uses: actions/checkout@v6
@@ -296,7 +293,6 @@ jobs:
             echo "KERNELSU_NAME=KernelSU"
           } >> "$GITHUB_ENV"
           echo "Kernel $KV | $KERNEL_REPO @ $KERNEL_BRANCH | $(git log -1 --format='%h %s')"
-
       # build-env deja el toolchain en una ruta que no se conoce de antemano, y un ld.lld suelto
       # (p. ej. el wrapper de Rust) provoca "llvm-ar: not found" (Error 127). Se exige una carpeta bin
       # con el toolchain COMPLETO; si no hay ninguna, se descarga CLANG_SOURCE como hace el workflow HyperOS.
@@ -311,7 +307,6 @@ jobs:
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
               bc bison flex libelf-dev libssl-dev libncurses-dev make python3 \
               device-tree-compiler git curl xz-utils ccache zip unzip zstd p7zip-full
-
             CLANG_BIN=""
             while IFS= read -r c; do
               d=$(dirname "$c")
@@ -321,7 +316,6 @@ jobs:
               done
               if [ "$ok" = 1 ] && "$d/clang" --version >/dev/null 2>&1; then CLANG_BIN="$d"; break; fi
             done < <(find "$GITHUB_WORKSPACE" "$HOME" -maxdepth 6 -path '*/bin/clang' 2>/dev/null)
-
             if [ -z "$CLANG_BIN" ]; then
               echo "build-env no dejó un toolchain completo: se descarga CLANG_SOURCE"
               mkdir -p "$GITHUB_WORKSPACE/clang"
@@ -344,12 +338,10 @@ jobs:
             fi
             echo "✅ Toolchain en: $CLANG_BIN"
             head -n1 /tmp/clang.ver
-
             # ccache: clang/clang++ se envuelven con enlaces simbólicos
             mkdir -p "$GITHUB_WORKSPACE/ccache-bin" "$GITHUB_WORKSPACE/.ccache"
             ln -sf "$(command -v ccache)" "$GITHUB_WORKSPACE/ccache-bin/clang"
             ln -sf "$(command -v ccache)" "$GITHUB_WORKSPACE/ccache-bin/clang++"
-
             # Variables que verán los pasos siguientes (no las acciones compartidas, que ya corrieron)
             {
               echo "CLANG_BIN=$CLANG_BIN"
@@ -372,7 +364,6 @@ jobs:
             } >> "$GITHUB_ENV"
             echo "$CLANG_BIN" >> "$GITHUB_PATH"
           } 2>&1 | tee "$LOG_DIR/toolchain.log"
-
       - name: 🧬 Comprobar repo git y submódulos
         id: submods
         shell: bash
@@ -393,7 +384,6 @@ jobs:
               echo "(el repo no tiene .gitmodules)"
             fi
           } 2>&1 | tee "$LOG_DIR/submods.log"
-
       - name: 🔎 Revisar y actualizar KernelSU (BakaSU)
         id: ksu
         if: env.ROOT_MODE != 'Vanilla'
@@ -430,7 +420,6 @@ jobs:
               fi
             fi
           } 2>&1 | tee "$LOG_DIR/ksu.log"
-
       - name: 🚫 Integrar NoMount (setup.sh de maxsteeel)
         id: nomount
         if: env.NOMOUNT_ENABLE == 'true'
@@ -456,7 +445,6 @@ jobs:
             echo "--- Símbolos de Kconfig de NoMount ---"
             grep -hE '^(config|menuconfig)[[:space:]]|^[[:space:]]+depends on' fs/nomount/Kconfig | head -n 20
           } 2>&1 | tee "$LOG_DIR/nomount.log"
-
       - name: 🛡️ Verificar NoMount (revertir si quedó a medias)
         id: nomount_check
         if: env.NOMOUNT_ENABLE == 'true'
@@ -495,7 +483,6 @@ jobs:
               echo "NOMOUNT_APPLIED=true" >> "$GITHUB_ENV"
             fi
           } 2>&1 | tee -a "$LOG_DIR/nomount.log"
-
       # ── Parches opcionales del estilo Xiaomi 11: solo corren si su bandera está en "true" ──
       - name: 🧰 Patch Kernel of Re:Kernel
         id: rekernel
@@ -534,7 +521,6 @@ jobs:
           key: "ccache-hyperos-hybrid-u24-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}"
           restore-keys: |
             ccache-hyperos-hybrid-u24-${{ runner.os }}-
-
       - name: 🩹 Preparar defconfig y compatibilidad
         id: prep
         shell: bash
@@ -557,7 +543,6 @@ jobs:
               echo "::warning::$DEFCONFIG_NAME tiene líneas 'is not set' sin '# '; las corrijo en CI"
               sed -i -E 's/^(CONFIG_[A-Za-z0-9_]+) is not set$/# \1 is not set/' "$DEF"
             fi
-
             # ¿Fuentes rotas (#if/#endif descuadrados)? Avisa antes de gastar una compilación entera
             for f in fs/notify/fdinfo.c kernel/kallsyms.c fs/proc/task_mmu.c fs/namespace.c fs/proc_namespace.c \
                      fs/proc/base.c fs/readdir.c fs/stat.c fs/statfs.c fs/exec.c fs/open.c fs/namei.c kernel/sys.c; do
@@ -569,7 +554,6 @@ jobs:
               fi
             done
           } 2>&1 | tee "$LOG_DIR/prep.log"
-
       - name: ⚙️ Configurar kernel
         id: config
         shell: bash
@@ -624,7 +608,6 @@ jobs:
             fi
             make O=out olddefconfig
             cp out/.config "$LOG_DIR/dotconfig.txt"
-
             echo "--- KernelSU / SUSFS ---"
             grep -E '^(# )?CONFIG_KSU' out/.config || true
             echo "--- NoMount ---"
@@ -654,22 +637,6 @@ jobs:
             fi
           } 2>&1 | tee "$LOG_DIR/config.log"
           
-      - name: 🔧 Forzar selinux_hide automático (BakaSU)
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          KDIR=""
-          for d in device_kernel kernel; do
-            if [ -d "$d" ]; then KDIR="$d"; break; fi
-          done
-          if [ -z "$KDIR" ]; then echo "[!] no hay carpeta del kernel todavía"; exit 1; fi
-          cd "$KDIR"
-          COMPAT=$(find -L KernelSU drivers/kernelsu -name susfs_compat.mk -print -quit 2>/dev/null)
-          if [ -n "$COMPAT" ]; then
-            sed -i 's/-DKSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE//' "$COMPAT"
-            echo "[+] flag quitado en $COMPAT"
-          else
-            echo "[!] susfs_compat.mk no encontrado (¿modo Vanilla?)"
-          fi
       - name: 🔧 Símbolos globales de SELinux (KernelSU)
         id: selinux
         if: env.ROOT_MODE != 'Vanilla'
@@ -684,10 +651,8 @@ jobs:
             # Paso idempotente: quita el "static" y, solo si el símbolo no existe en KernelSU, lo define.
             echo "--- selinuxfs.c: referencias a los símbolos ---"
             grep -n -E 'fake_state|ksu_selinux_status_lock' security/selinux/selinuxfs.c | head -n 12 || true
-
             HIDE=$(find -L KernelSU drivers/kernelsu -name selinux_hide.c -print -quit 2>/dev/null || true)
             echo "selinux_hide.c: ${HIDE:-(no existe)}"
-
             KSU_FILES=""
             for d in KernelSU drivers/kernelsu; do
               if [ -d "$d" ]; then
@@ -695,7 +660,6 @@ jobs:
               fi
             done
             KSU_FILES=$(for f in $KSU_FILES; do readlink -f "$f"; done | sort -u)
-
             # 1) quitar "static" de las declaraciones de los dos símbolos
             for f in $KSU_FILES; do
               if grep -qE '^[[:space:]]*static[[:space:]][^;=(]*\b(fake_state|ksu_selinux_status_lock)\b' "$f"; then
@@ -703,19 +667,17 @@ jobs:
                 sed -i -E 's/^([[:space:]]*)static[[:space:]]+([^;=(]*\b(fake_state|ksu_selinux_status_lock)\b)/\1\2/' "$f"
               fi
             done
-
             # 2) ¿quedó cada símbolo definido (global) en algún .c de KernelSU?
             have_fake=0; have_lock=0
             for f in $KSU_FILES; do
               if grep -qE '^struct[[:space:]]+selinux_state[[:space:]]+fake_state\b' "$f"; then have_fake=1; fi
               if grep -qE '^struct[[:space:]]+mutex[[:space:]]*\*[[:space:]]*ksu_selinux_status_lock\b' "$f"; then have_lock=1; fi
             done
-
-            inject() {   # uso: inject "<línea C>"  (la inserta tras el último #include de selinux_hide.c)
+            inject() {   # uso: inject "<línea C>"  (la añade al final de selinux_hide.c)
               [ -n "$HIDE" ] || return 1
-              last=$(grep -n '^#include' "$HIDE" | tail -n1 | cut -d: -f1 || true)
-              last=${last:-1}
-              awk -v n="$last" -v add="$1" '{print} NR==n{print add}' "$HIDE" > "$HIDE.tmp" && mv "$HIDE.tmp" "$HIDE"
+              # Al FINAL del archivo: siempre queda fuera de cualquier #ifdef/#else (la inyección tras el último
+              # #include caía dentro del #else de BakaSU y no se compilaba con la ruta SUSFS activa).
+              printf '\n%s\n' "$1" >> "$HIDE"
             }
             if [ "$have_fake" = 0 ]; then
               if inject "struct selinux_state fake_state;"; then echo "  + definido fake_state en $HIDE"
@@ -725,7 +687,6 @@ jobs:
               if inject "struct mutex *ksu_selinux_status_lock = NULL;"; then echo "  + definido ksu_selinux_status_lock en $HIDE"
               else echo "::warning::ksu_selinux_status_lock no está definido en KernelSU y no hay selinux_hide.c donde ponerlo"; fi
             fi
-
             echo "--- Definiciones/usos en KernelSU tras el arreglo ---"
             for f in $KSU_FILES $HIDE; do
               [ -f "$f" ] || continue
@@ -734,7 +695,6 @@ jobs:
             echo "--- ¿Se compila selinux_hide? (referencias en Makefile/Kbuild) ---"
             grep -rn 'selinux_hide' --include=Makefile --include=Kbuild --include='*.mk' KernelSU 2>/dev/null | head -n 5 || echo "  (sin referencias: si el enlace sigue fallando, selinux_hide.o no se está compilando)"
           } 2>&1 | tee "$LOG_DIR/selinux.log"
-
       - name: 🧩 Generar headers UAPI (para el preinit de BakaSU)
         id: headers
         if: env.HEADERS_PREINIT == 'true' && env.ROOT_MODE != 'Vanilla'
@@ -747,13 +707,11 @@ jobs:
             make -j"$(nproc)" O=out headers_install LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
             if [ -d out/usr/include ]; then echo "out/usr/include listo"; else echo "::warning::out/usr/include no se generó"; fi
           } 2>&1 | tee "$LOG_DIR/headers.log"
-
       - name: 🪛 Extra Kernel Options
         id: extra
         shell: bash
         run: |
           echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> "$GITHUB_ENV"
-
       - name: 🏷️ Versión limpia (sin -dirty)
         id: version
         shell: bash
@@ -772,7 +730,6 @@ jobs:
             rm -f out/include/config/kernel.release out/include/generated/utsrelease.h
             echo "Sufijo de versión fijado: -g$base"
           } 2>&1 | tee "$LOG_DIR/version.log"
-
       - name: 🚀 Compilar kernel
         id: build
         shell: bash
@@ -787,7 +744,6 @@ jobs:
             exit "$rc"
           } 2>&1 | tee "$LOG_DIR/build.log"
           test -s out/arch/arm64/boot/Image
-
       - name: 📦 Empaquetar AnyKernel3 Dinámico
         id: pack
         if: env.PACK_METHOD == 'AnyKernel3'
@@ -815,7 +771,6 @@ jobs:
             cat > "${AK3_DIR}/anykernel.sh" <<'AK_EOF'
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
-
           ### AnyKernel setup
           # global properties
           properties() { '
@@ -830,25 +785,20 @@ jobs:
           supported.patchlevels=
           supported.vendorpatchlevels=
           '; } # end properties
-
-
           ### AnyKernel install
           ## boot files attributes
           boot_attributes() {
           set_perm_recursive 0 0 755 644 $RAMDISK/*;
           set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
           } # end attributes
-
           # boot shell variables
           BLOCK=boot;
           IS_SLOT_DEVICE=1;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=auto;
-
           # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
           [ -n "$AKHOME" ] || AKHOME="${home:-$PWD}"; # AK3 antiguo usa $home
-
           # ===== BEGIN ak_scan =====
           # Analiza la imagen del kernel que se va a INSTALAR (la del zip, no la que ya hay en el
           # dispositivo) y rellena:
@@ -896,10 +846,8 @@ jobs:
             return 0;
           }
           # ===== END ak_scan =====
-
           # Valor de kernel-info.txt (lo genera la compilación). Solo se usa si el hash de la imagen coincide.
           ak_info() { sed -n "s/^$1=//p" "$AKHOME/kernel-info.txt" 2>/dev/null | head -n1; }
-
           # Busca la imagen que trae el zip
           ak_find_kernel() {
             for _f in Image Image.gz Image.gz-dtb Image-dtb Image.lz4 zImage; do
@@ -907,7 +855,6 @@ jobs:
             done;
             return 1;
           }
-
           ak_show_features() {
             _k=$(ak_find_kernel) || { ui_print "- [!] No se encontró la imagen del kernel en el zip"; return 1; };
             ui_print "- [*] Analizando la imagen del kernel a instalar...";
@@ -922,12 +869,10 @@ jobs:
             else
               ui_print "- [i] Detección: búsqueda de cadenas (la imagen no trae su config)";
             fi;
-
             # Nombres y versiones: solo si el manifiesto pertenece exactamente a esta imagen
             _want=$(ak_info image_sha256); _have="";
             if [ -n "$_want" ]; then _have=$(sha256sum "$_k" 2>/dev/null | cut -d' ' -f1); fi;
             _verified=0; if [ -n "$_want" ] && [ "$_want" = "$_have" ]; then _verified=1; fi;
-
             if [ "$AK_KSU" = 1 ]; then
               _n=""; [ "$_verified" = 1 ] && _n=$(ak_info ksu_name);
               ui_print "- [+] KernelSU detectado${_n:+ ($_n)}";
@@ -952,22 +897,17 @@ jobs:
               ui_print "- [!] kernel-info.txt no corresponde a esta imagen: se omiten nombres y versiones";
             fi;
           }
-
           ui_print " " "- [+] Starting kernel image flashing...";
-
           # boot install
           ui_print "- [*] Unpacking boot image...";
           dump_boot; # use split_boot to skip ramdisk unpack, e.g. for devices with init_boot ramdisk
-
           ak_show_features;
-
           ui_print "- [+] Flashing kernel image...";
           write_boot; # use flash_boot to skip ramdisk repack, e.g. for devices with init_boot ramdisk
           ## end boot install
           AK_EOF
             chmod +x "${AK3_DIR}/anykernel.sh"
             cp -v "$IMG" "${AK3_DIR}/Image"
-
             # kernel-info.txt: nombres y versiones reales de esta compilación.
             # anykernel.sh solo los muestra si el sha256 de la Image del zip coincide con el de aquí.
             {
@@ -982,7 +922,6 @@ jobs:
               fi
             } > "${AK3_DIR}/kernel-info.txt"
             echo "--- kernel-info.txt ---"; cat "${AK3_DIR}/kernel-info.txt"
-
             # Autoprueba: la MISMA función que usará el zip, ejecutada sobre la Image real y comparada con el .config
             echo "--- Autoprueba de detección sobre la Image ---"
             sed -n '/^# ===== BEGIN ak_scan/,/^# ===== END ak_scan/p' "${AK3_DIR}/anykernel.sh" > /tmp/ak_scan.sh
@@ -1021,7 +960,6 @@ jobs:
             echo "ZIP_NAME=$ZIP" >> "$GITHUB_ENV"
             echo "✅ Zip generado: $ZIP"
           } 2>&1 | tee "$LOG_DIR/pack.log"
-
       - name: 🚀 Upload Artifact to Actions
         id: upload
         if: env.PACK_METHOD == 'AnyKernel3'
@@ -1167,7 +1105,6 @@ jobs:
             df -h / | tail -n 2
             free -h | head -n 2
           } > "$R" 2>&1
-
           {
             echo "### $RES · Xiaomi 11U · HyperOS (híbrido)"
             echo
@@ -1176,7 +1113,6 @@ jobs:
             echo '```'
             echo "Informe completo en el artifact **Star-Kernel-HyperOS-Report-$GITHUB_RUN_NUMBER**."
           } >> "$GITHUB_STEP_SUMMARY"
-
       - name: 📤 Subir informe y logs
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
