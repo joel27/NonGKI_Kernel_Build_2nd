@@ -653,7 +653,23 @@ jobs:
               fi
             fi
           } 2>&1 | tee "$LOG_DIR/config.log"
-
+          
+      - name: 🔧 Forzar selinux_hide automático (BakaSU)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          KDIR=""
+          for d in device_kernel kernel; do
+            if [ -d "$d" ]; then KDIR="$d"; break; fi
+          done
+          if [ -z "$KDIR" ]; then echo "[!] no hay carpeta del kernel todavía"; exit 1; fi
+          cd "$KDIR"
+          COMPAT=$(find -L KernelSU drivers/kernelsu -name susfs_compat.mk -print -quit 2>/dev/null)
+          if [ -n "$COMPAT" ]; then
+            sed -i 's/-DKSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE//' "$COMPAT"
+            echo "[+] flag quitado en $COMPAT"
+          else
+            echo "[!] susfs_compat.mk no encontrado (¿modo Vanilla?)"
+          fi
       - name: 🔧 Símbolos globales de SELinux (KernelSU)
         id: selinux
         if: env.ROOT_MODE != 'Vanilla'
@@ -718,17 +734,6 @@ jobs:
             echo "--- ¿Se compila selinux_hide? (referencias en Makefile/Kbuild) ---"
             grep -rn 'selinux_hide' --include=Makefile --include=Kbuild --include='*.mk' KernelSU 2>/dev/null | head -n 5 || echo "  (sin referencias: si el enlace sigue fallando, selinux_hide.o no se está compilando)"
           } 2>&1 | tee "$LOG_DIR/selinux.log"
-
-      - name: 🔧 Forzar selinux_hide automático (BakaSU)
-        run: |
-          cd "$GITHUB_WORKSPACE/kernel"
-          COMPAT=$(find -L KernelSU drivers/kernelsu -name susfs_compat.mk -print -quit 2>/dev/null)
-          if [ -n "$COMPAT" ]; then
-            sed -i 's/-DKSU_COMPAT_HAS_SUSFS_FEATURE_SELINUX_HIDE//' "$COMPAT"
-            echo "[+] flag quitado en $COMPAT"
-          else
-            echo "[!] susfs_compat.mk no encontrado (¿modo Vanilla?)"
-          fi     
 
       - name: 🧩 Generar headers UAPI (para el preinit de BakaSU)
         id: headers
