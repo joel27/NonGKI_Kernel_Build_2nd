@@ -443,11 +443,11 @@ jobs:
               if grep -qE '^struct[[:space:]]+mutex[[:space:]]*\*[[:space:]]*ksu_selinux_status_lock\b' "$f"; then have_lock=1; fi
             done
 
-            inject() {   # uso: inject "<línea C>"  (la inserta tras el último #include de selinux_hide.c)
+            inject() {   # uso: inject "<línea C>"  (la añade al final de selinux_hide.c)
               [ -n "$HIDE" ] || return 1
-              last=$(grep -n '^#include' "$HIDE" | tail -n1 | cut -d: -f1 || true)
-              last=${last:-1}
-              awk -v n="$last" -v add="$1" '{print} NR==n{print add}' "$HIDE" > "$HIDE.tmp" && mv "$HIDE.tmp" "$HIDE"
+              # Al FINAL del archivo: siempre queda fuera de cualquier #ifdef/#else (la inyección tras el último
+              # #include caía dentro del #else de BakaSU y no se compilaba con la ruta SUSFS activa).
+              printf '\n%s\n' "$1" >> "$HIDE"
             }
             if [ "$have_fake" = 0 ]; then
               if inject "struct selinux_state fake_state;"; then echo "  + definido fake_state en $HIDE"
