@@ -443,21 +443,6 @@ jobs:
               if grep -qE '^struct[[:space:]]+mutex[[:space:]]*\*[[:space:]]*ksu_selinux_status_lock\b' "$f"; then have_lock=1; fi
             done
 
-            inject() {   # uso: inject "<línea C>"  (la añade al final de selinux_hide.c)
-              [ -n "$HIDE" ] || return 1
-              # Al FINAL del archivo: siempre queda fuera de cualquier #ifdef/#else (la inyección tras el último
-              # #include caía dentro del #else de BakaSU y no se compilaba con la ruta SUSFS activa).
-              printf '\n%s\n' "$1" >> "$HIDE"
-            }
-            if [ "$have_fake" = 0 ]; then
-              if inject "struct selinux_state fake_state;"; then echo "  + definido fake_state en $HIDE"
-              else echo "::warning::fake_state no está definido en KernelSU y no hay selinux_hide.c donde ponerlo"; fi
-            fi
-            if [ "$have_lock" = 0 ]; then
-              if inject "struct mutex *ksu_selinux_status_lock = NULL;"; then echo "  + definido ksu_selinux_status_lock en $HIDE"
-              else echo "::warning::ksu_selinux_status_lock no está definido en KernelSU y no hay selinux_hide.c donde ponerlo"; fi
-            fi
-
             echo "--- Definiciones/usos en KernelSU tras el arreglo ---"
             for f in $KSU_FILES $HIDE; do
               [ -f "$f" ] || continue
