@@ -693,11 +693,7 @@ jobs:
             make -j"$(nproc)" O=out headers_install LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip
             if [ -d out/usr/include ]; then echo "out/usr/include listo"; else echo "::warning::out/usr/include no se generó"; fi
           } 2>&1 | tee "$LOG_DIR/headers.log"
-      - name: 🪛 Extra Kernel Options
-        id: extra
-        shell: bash
-        run: |
-          echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> "$GITHUB_ENV"
+          
       - name: 🏷️ Versión limpia (sin -dirty)
         id: version
         shell: bash
