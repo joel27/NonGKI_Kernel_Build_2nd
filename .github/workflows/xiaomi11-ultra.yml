@@ -130,6 +130,18 @@ jobs:
         run: |
           cd "$GITHUB_WORKSPACE/device_kernel"
           echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> $GITHUB_ENV
+          for cfg in \
+            arch/arm64/configs/vendor/star1_defconfig \
+            arch/arm64/configs/vendor/star_QGKI.config \
+            arch/arm64/configs/vendor/xiaomi_QGKI.config; do
+            if [ -f "$cfg" ]; then
+              ./scripts/config --file "$cfg" \
+                -d LTO_NONE \
+                -e LTO_CLANG \
+                -e LTO_CLANG_THIN \
+                -d LTO_CLANG_FULL
+            fi
+          done
 
       - name: 🧰 Patch Kernel of Re:Kernel
         id: rekernel
