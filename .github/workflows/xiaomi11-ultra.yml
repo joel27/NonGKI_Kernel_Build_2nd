@@ -82,12 +82,13 @@ env:
 
   BUILD_DEBUGGER: "false"
   SKIP_PATCH: "false"
-  
+
   BUILD_OTHER_CONFIG: "true"
   MERGE_CONFIG_FILES: "vendor/star_QGKI.config,vendor/xiaomi_QGKI.config"
-  
+
   FREE_MORE_SPACE: "false"
   PREFER_THINLTO: "true"
+  LOG_DIR: "${{ github.workspace }}/logs"
 
 jobs:
   build-kernel:
@@ -104,6 +105,7 @@ jobs:
         run: |
           echo "T0=$(date +%s)" >> "$GITHUB_ENV"
           echo "START_UTC=$(date -u '+%F %T')" >> "$GITHUB_ENV"
+          mkdir -p "$LOG_DIR"
 
       - name: ⏰ Checkout repository
         id: checkout
@@ -127,21 +129,20 @@ jobs:
 
       - name: 🪛 Extra Kernel Options
         id: extra
+        shell: bash
         run: |
-          cd "$GITHUB_WORKSPACE/device_kernel"
-          echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> $GITHUB_ENV
-          for cfg in \
-            arch/arm64/configs/vendor/star1_defconfig \
-            arch/arm64/configs/vendor/star_QGKI.config \
-            arch/arm64/configs/vendor/xiaomi_QGKI.config; do
-            if [ -f "$cfg" ]; then
-              ./scripts/config --file "$cfg" \
-                -d LTO_NONE \
-                -e LTO_CLANG \
-                -e LTO_CLANG_THIN \
-                -d LTO_CLANG_FULL
-            fi
-          done
+          mkdir -p "$LOG_DIR"
+          set -o pipefail
+          {
+            cd "$GITHUB_WORKSPACE/device_kernel"
+            echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> "$GITHUB_ENV"
+            for cfg in               arch/arm64/configs/vendor/star1_defconfig               arch/arm64/configs/vendor/star_QGKI.config               arch/arm64/configs/vendor/xiaomi_QGKI.config; do
+              if [ -f "$cfg" ]; then
+                echo "Aplicando ThinLTO en $cfg"
+                ./scripts/config --file "$cfg"                   -d LTO_NONE                   -e LTO_CLANG                   -e LTO_CLANG_THIN                   -d LTO_CLANG_FULL
+              fi
+            done
+          } 2>&1 | tee "$LOG_DIR/extra.log"
 
       - name: 🧰 Patch Kernel of Re:Kernel
         id: rekernel
@@ -171,64 +172,100 @@ jobs:
         id: stock
         uses: ./.github/workflows/patch-stock-config
 
+      - name: 🧬 Registrar estado del árbol y parches antes de compilar
+        id: tree_check
+        shell: bash
+        run: |
+          mkdir -p "$LOG_DIR"
+          K="$GITHUB_WORKSPACE/device_kernel"
+          {
+            echo "=== Kernel ==="
+            git -C "$K" log -1 --format='%h %s' 2>/dev/null || true
+            echo "=== Archivos modificados en device_kernel ==="
+            git -C "$K" status --short -uno 2>/dev/null || true
+            if [ -d "$K/KernelSU" ]; then
+              echo "=== KernelSU ==="
+              git -C "$K/KernelSU" log -1 --format='%h %s' 2>/dev/null || true
+            fi
+            if [ -d "$K/NoMount" ]; then
+              echo "=== NoMount ==="
+              git -C "$K/NoMount" describe --tags --always 2>/dev/null || true
+            fi
+            echo "=== Archivos de configuración ==="
+            grep -E 'CONFIG_LTO|CONFIG_KSU|CONFIG_NOMOUNT|CONFIG_FGETPRIORITY|CONFIG_VPNHIDE'               "$K"/arch/arm64/configs/vendor/star1_defconfig               "$K"/arch/arm64/configs/vendor/star_QGKI.config               "$K"/arch/arm64/configs/vendor/xiaomi_QGKI.config 2>/dev/null || true
+          } 2>&1 | tee "$LOG_DIR/tree-check.log"
+
       - name: 🚀 Build Process
         id: build
         uses: ./.github/workflows/build-process
+
+      - name: 🗂️ Recopilar logs de compilación y .config
+        id: collect_logs
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          mkdir -p "$LOG_DIR"
+          K="$GITHUB_WORKSPACE/device_kernel"
+          [ -f "$K/out/.config" ] && cp -f "$K/out/.config" "$LOG_DIR/dotconfig.txt" || true
+          for f in "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log" "$K/error.log"; do
+            if [ -f "$f" ]; then
+              cp -f "$f" "$LOG_DIR/$(basename "$f")"
+            fi
+          done
+          find "$K" -maxdepth 2 -name '*.log' -exec cp -f {} "$LOG_DIR/" \; 2>/dev/null || true
 
       - name: 📦 Package AnyKernel3 Flash Zip
         id: pack
         if: env.PACK_METHOD == 'AnyKernel3'
         shell: bash
         run: |
+          mkdir -p "$LOG_DIR"
           set -euo pipefail
-          TIME=$(date +"%Y%m%d%H%M%S")
-          KERNEL_DIR="${GITHUB_WORKSPACE}/device_kernel"
-          TMP_DIR="${KERNEL_DIR}/tmp"
-          IMG_PATH="${KERNEL_DIR}/out/arch/arm64/boot/Image"
-          cd "${KERNEL_DIR}"
-          if [[ ! -f "${IMG_PATH}" ]]; then
-            echo "::error::❌ Build failed, Image not found"
-            exit 1
-          fi
-          IMG_SIZE=$(du -h "${IMG_PATH}" | awk '{print $1}')
-          echo "✅ Kernel image detected | Size: ${IMG_SIZE}"
-          rm -rf "${TMP_DIR}"
-          mkdir -p "${TMP_DIR}"
+          {
+            TIME=$(date +"%Y%m%d%H%M%S")
+            KERNEL_DIR="${GITHUB_WORKSPACE}/device_kernel"
+            TMP_DIR="${KERNEL_DIR}/tmp"
+            IMG_PATH="${KERNEL_DIR}/out/arch/arm64/boot/Image"
+            cd "${KERNEL_DIR}"
+            if [[ ! -f "${IMG_PATH}" ]]; then
+              echo "::error::❌ Build failed, Image not found"
+              exit 1
+            fi
+            IMG_SIZE=$(du -h "${IMG_PATH}" | awk '{print $1}')
+            echo "✅ Kernel image detected | Size: ${IMG_SIZE}"
+            rm -rf "${TMP_DIR}"
+            mkdir -p "${TMP_DIR}"
 
-          AK3_DIR="${KERNEL_DIR}/AnyKernel3"
-          if [[ ! -d "${AK3_DIR}" ]]; then
-            echo "::error::❌ AnyKernel3 not found in ${AK3_DIR}"
-            exit 1
-          fi
-          if [[ -d "${AK3_DIR}" ]]; then
-            curl -fsSL --retry 3 https://raw.githubusercontent.com/joel27/NonGKI_Kernel_Build_2nd/mainline/Patches/anykernel.sh -o "${AK3_DIR}/anykernel.sh"
-            chmod +x "${AK3_DIR}/anykernel.sh"
-            sed -i \
-              -e 's/^name=.*/name="11U-Resukisu"/' \
-              -e 's/^do\.devicecheck=.*/do.devicecheck=0/' \
-              -e 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1/' \
-              -e 's/^BLOCK=.*/BLOCK=boot/' \
-              "${AK3_DIR}/anykernel.sh"
-          fi
+            AK3_DIR="${KERNEL_DIR}/AnyKernel3"
+            if [[ ! -d "${AK3_DIR}" ]]; then
+              echo "::error::❌ AnyKernel3 not found in ${AK3_DIR}"
+              exit 1
+            fi
+            if [[ -d "${AK3_DIR}" ]]; then
+              curl -fsSL --retry 3 https://raw.githubusercontent.com/joel27/NonGKI_Kernel_Build_2nd/mainline/Patches/anykernel.sh -o "${AK3_DIR}/anykernel.sh"
+              chmod +x "${AK3_DIR}/anykernel.sh"
+              sed -i                 -e 's/^name=.*/name="11U-Resukisu"/'                 -e 's/^do\.devicecheck=.*/do.devicecheck=0/'                 -e 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1/'                 -e 's/^BLOCK=.*/BLOCK=boot/'                 "${AK3_DIR}/anykernel.sh"
+            fi
 
-          cp -v "${IMG_PATH}" "${TMP_DIR}/Image"
-          if [[ "${{ env.PACK_KMODULES }}" == "true" ]]; then
-            MOD_DIR="${TMP_DIR}/modules/vendor/lib/modules"
-            mkdir -p "${MOD_DIR}"
-            find . -name "*.ko" -type f -print0 | xargs -0 cp -t "${MOD_DIR}/" 2>/dev/null || true
-            module_count=$(find "${MOD_DIR}" -name "*.ko" | wc -l)
-            [[ ${module_count} -eq 0 ]] && rm -rf "${TMP_DIR}/modules"
-          fi
-          [[ -d "${AK3_DIR}" ]] && cp -rp "${AK3_DIR}"/* "${TMP_DIR}/"
-          cd "${TMP_DIR}"
-          7za a -tzip -mx9 -mmt=on package.zip ./* >/dev/null
-          cd "${GITHUB_WORKSPACE}"
+            cp -v "${IMG_PATH}" "${TMP_DIR}/Image"
+            if [[ "${{ env.PACK_KMODULES }}" == "true" ]]; then
+              MOD_DIR="${TMP_DIR}/modules/vendor/lib/modules"
+              mkdir -p "${MOD_DIR}"
+              find . -name "*.ko" -type f -print0 | xargs -0 cp -t "${MOD_DIR}/" 2>/dev/null || true
+              module_count=$(find "${MOD_DIR}" -name "*.ko" | wc -l)
+              [[ ${module_count} -eq 0 ]] && rm -rf "${TMP_DIR}/modules"
+            fi
+            [[ -d "${AK3_DIR}" ]] && cp -rp "${AK3_DIR}"/* "${TMP_DIR}/"
+            cd "${TMP_DIR}"
+            7za a -tzip -mx9 -mmt=on package.zip ./* >/dev/null
+            cd "${GITHUB_WORKSPACE}"
 
-          FINAL_ZIP="Kernel-Resukisu-TechMaster-11U-${TIME}.zip"
-          cp -fp "${TMP_DIR}/package.zip" "${FINAL_ZIP}"
-          echo "PACK_NAME=${FINAL_ZIP}" >> "${GITHUB_ENV}"
-          echo "✅ Zip generado: ${FINAL_ZIP}"
-          rm -rf "${TMP_DIR}"
+            FINAL_ZIP="Kernel-Resukisu-TechMaster-11U-${TIME}.zip"
+            cp -fp "${TMP_DIR}/package.zip" "${FINAL_ZIP}"
+            echo "PACK_NAME=${FINAL_ZIP}" >> "${GITHUB_ENV}"
+            echo "✅ Zip generado: ${FINAL_ZIP}"
+            rm -rf "${TMP_DIR}"
+          } 2>&1 | tee "$LOG_DIR/pack.log"
 
       - name: 🚀 Upload Artifact to Actions
         id: upload
@@ -238,7 +275,8 @@ jobs:
           name: Star-Kernel-Resukisu-Tech
           path: ${{ env.PACK_NAME }}
           compression-level: 0
-    # --- INFORME DE COMPILACIÓN: se genera SIEMPRE (éxito, fallo o cancelación) ---
+
+      # --- INFORME DE COMPILACIÓN: se genera SIEMPRE (éxito, fallo o cancelación) ---
       - name: 📝 Informe de compilación (éxito o fallo)
         id: report
         if: ${{ always() }}
@@ -258,14 +296,17 @@ jobs:
           O_FGETPRIORITY: ${{ steps.fgetpriority.outcome }}
           O_VPNHIDE: ${{ steps.vpnhide.outcome }}
           O_STOCK: ${{ steps.stock.outcome }}
+          O_TREE: ${{ steps.tree_check.outcome }}
           O_BUILD: ${{ steps.build.outcome }}
+          O_COLLECT: ${{ steps.collect_logs.outcome }}
           O_PACK: ${{ steps.pack.outcome }}
           O_UPLOAD: ${{ steps.upload.outcome }}
         run: |
+          mkdir -p "$LOG_DIR"
           K="$GITHUB_WORKSPACE/device_kernel"
-          R="$GITHUB_WORKSPACE/build-report.txt"
+          R="$LOG_DIR/build-report.txt"
           B=""
-          for c in "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log"; do
+          for c in "$LOG_DIR/build_full.log" "$LOG_DIR/build.log" "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log" "$LOG_DIR/error.log"; do
             if [ -f "$c" ]; then B="$c"; break; fi
           done
           case "$JOB_STATUS" in
@@ -276,7 +317,7 @@ jobs:
           NOW=$(date +%s); DUR=$(( NOW - ${T0:-$NOW} ))
           REL=""
           if [ -f "$K/out/include/generated/utsrelease.h" ]; then
-            REL=$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' "$K/out/include/generated/utsrelease.h")
+            REL=$(sed -n 's/^#define UTS_RELEASE "\(.*\)"//p' "$K/out/include/generated/utsrelease.h")
           fi
           {
             echo "===== Xiaomi 11U (Resukisu): informe de compilación ====="
@@ -296,13 +337,14 @@ jobs:
               echo "KernelSU: $(git -C "$K/KernelSU" log -1 --format='%h %s' 2>/dev/null)"
             fi
             if [ -f "$K/out/arch/arm64/boot/Image" ]; then
-              echo "KernelSU/BakaSU dentro de la Image: $(LC_ALL=C grep -aoE 'v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?-[0-9a-f]{8}' "$K/out/arch/arm64/boot/Image" | sort -u | head -n 3 | tr '\n' ' ')"
+              echo "KernelSU/BakaSU dentro de la Image: $(LC_ALL=C grep -aoE 'v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?-[0-9a-f]{8}' "$K/out/arch/arm64/boot/Image" | sort -u | head -n 3 | tr '
+' ' ')"
             fi
             if [ -f "$B" ]; then
-              grep -m1 '^-- BakaSU version name' "$B"
-              grep -m1 '^-- BakaSU version code' "$B"
+              grep -m1 '^-- BakaSU version name' "$B" || true
+              grep -m1 '^-- BakaSU version code' "$B" || true
             fi
-            SV=$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"/\1/p' "$K/include/linux/susfs.h" 2>/dev/null | head -n1)
+            SV=$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"//p' "$K/include/linux/susfs.h" 2>/dev/null | head -n1)
             echo "SUSFS: ${SV:-no presente} ($(grep -c '^CONFIG_KSU_SUSFS_[A-Z_]*=y' "$K/out/.config" 2>/dev/null) opciones activas)"
             if [ -d "$K/NoMount" ]; then
               echo "NoMount: $(git -C "$K/NoMount" describe --tags --always 2>/dev/null) | CONFIG_NOMOUNT: $(grep -c '^CONFIG_NOMOUNT=[ym]' "$K/out/.config" 2>/dev/null)"
@@ -312,16 +354,17 @@ jobs:
             echo
             echo "--- Resultado por paso ---"
             culprit=""
-            for s in CHECKOUT ENV READY SUSFS NOKPROBE EXTRA REKERNEL DROID BASEBAND NOMOUNT FGETPRIORITY VPNHIDE STOCK BUILD PACK UPLOAD; do
+            for s in CHECKOUT ENV READY SUSFS NOKPROBE EXTRA REKERNEL DROID BASEBAND NOMOUNT FGETPRIORITY VPNHIDE STOCK TREE BUILD COLLECT PACK UPLOAD; do
               v="O_$s"
-              printf '%-9s %s\n' "$s" "${!v}"
+              printf '%-12s %s
+' "$s" "${!v}"
               if [ -z "$culprit" ] && [ "${!v}" = "failure" ]; then culprit="$s"; fi
             done
             [ "$JOB_STATUS" = "success" ] || echo "Primer paso con fallo: ${culprit:-(cancelado o sin determinar)}"
             echo
             echo "--- Configuración relevante (.config) ---"
             if [ -f "$K/out/.config" ]; then
-              grep -E '^(# )?CONFIG_(KSU|LTO_CLANG|LTO_NONE|CFI_CLANG|HEADERS_INSTALL|LOCALVERSION=)|NOMOUNT' "$K/out/.config" | head -n 40
+              grep -E '^(# )?CONFIG_(KSU|LTO_CLANG|LTO_NONE|CFI_CLANG|HEADERS_INSTALL|LOCALVERSION=)|NOMOUNT|FGETPRIORITY|VPNHIDE' "$K/out/.config" | head -n 45
             else
               echo "(no se llegó a generar .config)"
             fi
@@ -336,11 +379,15 @@ jobs:
               fi
             done
             echo
+            echo "--- Logs recopilados en $LOG_DIR ---"
+            ls -lh "$LOG_DIR" 2>/dev/null || true
+            echo
             echo "--- Compilación ---"
             if [ -f "$B" ]; then
+              echo "Log analizado: $B"
               echo "warnings: $(grep -c ' warning: ' "$B")  | errores: $(grep -c -E ' error: |\*\*\* ' "$B")"
               echo "Warnings por tipo (top 12):"
-              grep ' warning: ' "$B" | sed -nE 's/.*\[(-W[A-Za-z0-9=_+-]+)\]$/\1/p' | sort | uniq -c | sort -rn | head -n 12
+              grep ' warning: ' "$B" | sed -nE 's/.*\[(-W[A-Za-z0-9=_+-]+)\]$//p' | sort | uniq -c | sort -rn | head -n 12
             else
               echo "(no se encontró el log de compilación en las rutas habituales; logs presentes en el workspace:)"
               find "$GITHUB_WORKSPACE" -maxdepth 3 -name '*.log' -not -path '*/out/*' 2>/dev/null | head -n 15
@@ -380,22 +427,15 @@ jobs:
             echo '```'
             head -n 90 "$R"
             echo '```'
-            echo "Informe completo en el artifact **Star-Kernel-Resukisu-Report-$GITHUB_RUN_NUMBER**."
+            echo "Informe y logs completos en el artifact **Star-Kernel-Resukisu-Report-$GITHUB_RUN_NUMBER**."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 📤 Subir informe de compilación
+      - name: 📤 Subir informe y logs
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
           name: Star-Kernel-Resukisu-Report-${{ github.run_number }}
-          path: build-report.txt
+          path: ${{ env.LOG_DIR }}
           retention-days: 14
           if-no-files-found: warn
-
-      - name: 📝 Upload Build Log Artifact
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: Kernel-Compilation-Full-Log
-          path: device_kernel/build_full.log
-          if-no-files-found: ignore
+          
