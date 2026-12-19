@@ -259,7 +259,7 @@ jobs:
           esac
       - name: ⏰ Checkout repository
         id: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: ⌛️ Compilation environment preparation
         id: env
@@ -267,7 +267,7 @@ jobs:
 
       - name: ⚙️ Get Kernel (repo HyperOS + submódulos)
         id: ready
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: "${{ env.KERNEL_REPO }}"
           ref: "${{ env.KERNEL_BRANCH }}"
