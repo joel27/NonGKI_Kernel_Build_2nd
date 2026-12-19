@@ -109,7 +109,7 @@ jobs:
 
       - name: ⏰ Checkout repository
         id: checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: ⌛️ Compilation environment preparation
         id: env
