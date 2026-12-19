@@ -154,7 +154,7 @@ runs:
               AUTHOR="rsuntk"; REPO="KernelSU"; ORIGIN_BRANCH="master"; KSU_BRANCH="master"; FOLDER="KernelSU"
               ;;
             sukisu)
-              AUTHOR="SukiSU-Nova"; REPO="SukiSU-Nova"; ORIGIN_BRANCH="main"; KSU_BRANCH="builtin"; FOLDER="KernelSU"
+              AUTHOR="joel27"; REPO="SukiSU-Nova"; ORIGIN_BRANCH="main"; KSU_BRANCH="builtin-new"; FOLDER="KernelSU"
               ;;
             next)
               if [[ "${SUSFS_ENABLE:-}" == "true" ]]; then
@@ -164,7 +164,7 @@ runs:
               AUTHOR="KernelSU-Next"; REPO="KernelSU-Next"; ORIGIN_BRANCH="legacy"; KSU_BRANCH="legacy"; FOLDER="KernelSU-Next"
               ;;
             bakasu)
-              AUTHOR="Baka-SU"; REPO="BakaSU"; ORIGIN_BRANCH="main"; KSU_BRANCH="main"; FOLDER="KernelSU"
+              AUTHOR="joel27"; REPO="BakaSU"; ORIGIN_BRANCH="main"; KSU_BRANCH="main"; FOLDER="KernelSU"
               ;;
             *)
               echo "::error::Invalid KERNELSU_AUTO_FORK: '$KERNELSU_AUTO_FORK'."
