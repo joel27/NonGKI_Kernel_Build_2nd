@@ -13,8 +13,8 @@ env:
   CUSTOM_CMDS: "CLANG_TRIPLE=aarch64-linux-gnu-"
   EXTRA_CMDS: 'LD=ld.lld LLVM=1 LLVM_IAS=1 EXTRA_CFLAGS="-Wno-unused-function -Wno-frame-larger-than"'
 
-  KERNEL_SOURCE: "https://github.com/joel27/android_kernel_xiaomi_sm8350-miui.git"
-  KERNEL_BRANCH: "Hyper-F17"
+  KERNEL_SOURCE: "https://github.com/joel27/android_kernel_xiaomi_sm8350-hyperos.git"
+  KERNEL_BRANCH: "limpia-sin-susfs"
 
   CLANG_SOURCE: "https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz"
   CLANG_BRANCH: ""
@@ -26,7 +26,7 @@ env:
   GCC_32_BRANCH: "android12L-release"
 
   DEFCONFIG_SOURCE: ""
-  DEFCONFIG_NAME: "vendor/star1_defconfig"
+  DEFCONFIG_NAME: "vendor/star_defconfig"
   DEFCONFIG_ORIGIN_IMAGE: ""
   DEFCONFIG_FROM_BOOT: false
 
@@ -83,7 +83,7 @@ env:
   BUILD_DEBUGGER: "false"
   SKIP_PATCH: "false"
 
-  BUILD_OTHER_CONFIG: "true"
+  BUILD_OTHER_CONFIG: "false"
   MERGE_CONFIG_FILES: "vendor/star_QGKI.config,vendor/xiaomi_QGKI.config"
 
   FREE_MORE_SPACE: "false"
@@ -175,9 +175,9 @@ jobs:
         id: vpnhide
         uses: ./.github/workflows/patch-vpnhide
 
-      - name: 🩹 Patch Stock Config (fix mensaje HyperOS)
-        id: stock
-        uses: ./.github/workflows/patch-stock-config
+    #  - name: 🩹 Patch Stock Config (fix mensaje HyperOS)
+    #    id: stock
+    #    uses: ./.github/workflows/patch-stock-config
 
       - name: 🧬 Registrar estado del árbol y parches antes de compilar
         id: tree_check
