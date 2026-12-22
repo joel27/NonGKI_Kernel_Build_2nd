@@ -1,4 +1,4 @@
-name: Xiaomi 11U — Resukisu
+name: Kernel 11Ultra — SukiSU
 
 on:
   workflow_call:
@@ -11,10 +11,10 @@ env:
   DEVICE_CODENAME: "star"
 
   CUSTOM_CMDS: "CLANG_TRIPLE=aarch64-linux-gnu-"
-  EXTRA_CMDS: 'LD=ld.lld LLVM=1 LLVM_IAS=1 EXTRA_CFLAGS="-Wno-unused-function -Wno-frame-larger-than"'
+  EXTRA_CMDS: 'LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM=1 LLVM_IAS=1 EXTRA_CFLAGS="-Wno-unused-function -Wno-frame-larger-than"'
 
   KERNEL_SOURCE: "https://github.com/joel27/android_kernel_xiaomi_sm8350-hyperos.git"
-  KERNEL_BRANCH: "limpia-sin-susfs"
+  KERNEL_BRANCH: "HOS4-A17"
 
   CLANG_SOURCE: "https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz"
   CLANG_BRANCH: ""
@@ -30,14 +30,21 @@ env:
   DEFCONFIG_ORIGIN_IMAGE: ""
   DEFCONFIG_FROM_BOOT: false
 
+  # SukiSU-Nova (referencia de PROBAR.yml)
+  SUKISU_REPO: "https://github.com/joel27/SukiSU-Nova.git"
+  SUKISU_BRANCH: "builtin-new"
+  SUKISU_PIN: "5a3ec4145059ed2c4f22c70a16a28a616e104c33"
+
   KERNELSU_SOURCE: ""
   KERNELSU_BRANCH: ""
 
   KERNELSU_AUTO_GET: "true"
-  KERNELSU_AUTO_FORK: "bakasu"
+  KERNELSU_AUTO_FORK: "sukisu"
 
   SUSFS_ENABLE: true
   SUSFS_FIXED: true
+
+  SKIP_CLEAN_HOOK: "true"
 
   NOMOUNT_ENABLE: "true"
   FGETPRIORITY_ENABLE: "true"
@@ -49,7 +56,7 @@ env:
   BOOT_SOURCE: ""
   NEED_DTBO: false
   NEED_SAFE_DTBO: false
-  ROM_TEXT: "Kernel-ReSukiSU"
+  ROM_TEXT: "Kernel-SukiSU-NOVA"
 
   PYTHON_VERSION: "3"
   PACK_METHOD: "AnyKernel3"
@@ -72,7 +79,7 @@ env:
   KPM_ENABLE: "false"
   KPM_INLINE: "false"
   KPM_KPATCH_NEXT: "false"
-  KPM_PATCH_SOURCE: "https://raw.githubusercontent.com/SukiSU-Ultra/SukiSU_patch/refs/heads/main/kpm/patch_linux"
+  KPM_PATCH_SOURCE: "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/refs/heads/main/kpm/patch_linux"
 
   BASEBAND_GUARD_ENABLE: "false"
   BASEBAND_GUARD_BOOT: "false"
@@ -87,12 +94,10 @@ env:
   MERGE_CONFIG_FILES: "vendor/star_QGKI.config,vendor/xiaomi_QGKI.config"
 
   FREE_MORE_SPACE: "false"
-  PREFER_THINLTO: "true"
-  LOG_DIR: "${{ github.workspace }}/logs"
 
 jobs:
   build-kernel:
-    name: Xiaomi11U (Resukisu)
+    name: Xiaomi11U (SukiSU-Kernel)
     runs-on: ubuntu-24.04
     env:
       CCACHE_COMPILERCHECK: "%compiler% -dumpmachine; %compiler% -dumpversion"
@@ -100,16 +105,31 @@ jobs:
       CCACHE_HARDLINK: "true"
 
     steps:
-      - name: ⏱️ Marcar hora de inicio
+      - name: ⏱️ Marcar hora de inicio y timeline
         shell: bash
         run: |
-          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
-          echo "START_UTC=$(date -u '+%F %T')" >> "$GITHUB_ENV"
+          set -euo pipefail
+          LOG_DIR="${{ github.workspace }}/logs"
+          STEPS_LOG="${LOG_DIR}/steps-timeline.log"
+          T0=$(date +%s)
+          START_UTC=$(date -u '+%F %T')
           mkdir -p "$LOG_DIR"
+          {
+            echo "LOG_DIR=${LOG_DIR}"
+            echo "STEPS_LOG=${STEPS_LOG}"
+            echo "T0=${T0}"
+            echo "START_UTC=${START_UTC}"
+          } >> "$GITHUB_ENV"
+          {
+            echo "===== TIMELINE DE PASOS (UTC) ====="
+            printf "%-21s | %-32s | %s\n" "HORA (UTC)" "PASO" "DETALLE"
+            echo "----------------------+----------------------------------+-------------------------"
+            printf "%-21s | %-32s | %s\n" "$START_UTC" "Start" "branch=${KERNEL_BRANCH}"
+          } > "$STEPS_LOG"
 
       - name: ⏰ Checkout repository
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v6
 
       - name: ⌛️ Compilation environment preparation
         id: env
@@ -129,27 +149,14 @@ jobs:
 
       - name: 🪛 Extra Kernel Options
         id: extra
-        shell: bash
         run: |
-          mkdir -p "$LOG_DIR"
-          set -o pipefail
-          {
-            cd "$GITHUB_WORKSPACE/device_kernel"
-            echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> "$GITHUB_ENV"
-            for cfg in \
-              arch/arm64/configs/vendor/star1_defconfig \
-              arch/arm64/configs/vendor/star_QGKI.config \
-              arch/arm64/configs/vendor/xiaomi_QGKI.config; do
-              if [ -f "$cfg" ]; then
-                echo "Aplicando ThinLTO en $cfg"
-                ./scripts/config --file "$cfg" \
-                  -d LTO_NONE \
-                  -e LTO_CLANG \
-                  -e LTO_CLANG_THIN \
-                  -d LTO_CLANG_FULL
-              fi
-            done
-          } 2>&1 | tee "$LOG_DIR/extra.log"
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/device_kernel"
+          echo "KBUILD_BUILD_TIMESTAMP=Fri Nov 14 08:26:51 UTC 2025" >> "$GITHUB_ENV"
+          LOG_DIR="${LOG_DIR:-${GITHUB_WORKSPACE}/logs}"
+          STEPS_LOG="${STEPS_LOG:-${LOG_DIR}/steps-timeline.log}"
+          mkdir -p "$(dirname "$STEPS_LOG")"
+          printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "EXTRA" "timestamp set" >> "$STEPS_LOG"
 
       - name: 🧰 Patch Kernel of Re:Kernel
         id: rekernel
@@ -175,121 +182,303 @@ jobs:
         id: vpnhide
         uses: ./.github/workflows/patch-vpnhide
 
-    #  - name: 🩹 Patch Stock Config (fix mensaje HyperOS)
-    #    id: stock
-    #    uses: ./.github/workflows/patch-stock-config
+      - name: 🩹 Patch Stock Config (fix mensaje HyperOS)
+        id: stock
+        uses: ./.github/workflows/patch-stock-config
 
-      - name: 🧬 Registrar estado del árbol y parches antes de compilar
-        id: tree_check
+      - name: Clean rejected hunks and restore broken files
         shell: bash
         run: |
-          mkdir -p "$LOG_DIR"
-          K="$GITHUB_WORKSPACE/device_kernel"
-          {
-            echo "=== Kernel ==="
-            git -C "$K" log -1 --format='%h %s' 2>/dev/null || true
-            echo "=== Archivos modificados en device_kernel ==="
-            git -C "$K" status --short -uno 2>/dev/null || true
-            if [ -d "$K/KernelSU" ]; then
-              echo "=== KernelSU ==="
-              git -C "$K/KernelSU" log -1 --format='%h %s' 2>/dev/null || true
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/device_kernel"
+          if [ -f "fs/proc/task_mmu.c.rej" ]; then
+            echo "=== fs/proc/task_mmu.c.rej ==="
+            cat "fs/proc/task_mmu.c.rej"
+          fi
+          git checkout -- fs/notify/fdinfo.c kernel/kallsyms.c fs/proc/task_mmu.c || true
+          find . -name '*.rej' -not -path './out/*' -delete
+          printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "CLEAN_REJ" "done" >> "$STEPS_LOG"
+
+      - name: 🧩 Asegurar drivers/kernelsu y compatibilidad SukiSU-Nova (5.4)
+        id: ksu_fix
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "KSU_FIX_START" "pin=${SUKISU_PIN:0:8}" >> "$STEPS_LOG"
+
+          if [ ! -f "drivers/kernelsu/Kconfig" ]; then
+            echo "::warning::drivers/kernelsu/Kconfig no existe; reparando integración de SukiSU-Nova..."
+            if [ -f "SukiSU_src/kernel/Kconfig" ]; then
+              rm -rf drivers/kernelsu drivers/KernelSU
+              ln -sfn ../SukiSU_src/kernel drivers/kernelsu
+            elif [ -f "KernelSU/kernel/Kconfig" ]; then
+              rm -rf drivers/kernelsu drivers/KernelSU
+              ln -sfn ../KernelSU/kernel drivers/kernelsu
+            else
+              rm -rf SukiSU_src KernelSU drivers/kernelsu drivers/KernelSU
+              git clone --filter=blob:none --no-checkout -b "${{ env.SUKISU_BRANCH }}" "${{ env.SUKISU_REPO }}" SukiSU_src
+              git -C SukiSU_src fetch --depth=1 origin "${{ env.SUKISU_PIN }}" \
+                || git -C SukiSU_src fetch origin "${{ env.SUKISU_PIN }}"
+              git -C SukiSU_src checkout --detach "${{ env.SUKISU_PIN }}"
+              ln -sfn ../SukiSU_src/kernel drivers/kernelsu
             fi
-            if [ -d "$K/NoMount" ]; then
-              echo "=== NoMount ==="
-              git -C "$K/NoMount" describe --tags --always 2>/dev/null || true
+          fi
+
+          test -f "drivers/kernelsu/Kconfig" || { echo "::error::Sigue faltando drivers/kernelsu/Kconfig"; exit 1; }
+          grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          if [ -d "SukiSU_src/kernel" ]; then
+            KIH="SukiSU_src/kernel/kernel_includes.h"
+            if [ -f "$KIH" ] && grep -q '^#include <linux/static_call.h>' "$KIH"; then
+              if ! grep -B1 '^#include <linux/static_call.h>' "$KIH" | grep -q 'KERNEL_VERSION(5, 10, 0)'; then
+                sed -i 's|^#include <linux/static_call.h>$|#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n#include <linux/static_call.h>\n#endif|' "$KIH"
+              fi
             fi
-            echo "=== Archivos de configuración ==="
-            grep -E 'CONFIG_LTO|CONFIG_KSU|CONFIG_NOMOUNT|CONFIG_FGETPRIORITY|CONFIG_VPNHIDE' \
-              "$K"/arch/arm64/configs/vendor/star1_defconfig \
-              "$K"/arch/arm64/configs/vendor/star_QGKI.config \
-              "$K"/arch/arm64/configs/vendor/xiaomi_QGKI.config 2>/dev/null || true
-          } 2>&1 | tee "$LOG_DIR/tree-check.log"
+
+            SUC="SukiSU_src/kernel/feature/sucompat.c"
+            SUCH="SukiSU_src/kernel/feature/sucompat.h"
+            if [ -f "$SUC" ] && [ -f "$SUCH" ] && ! grep -q 'DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);' "$SUC"; then
+              sed -i 's/^bool ksu_su_compat_enabled __read_mostly = true;$/DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);/' "$SUC"
+              sed -i 's/\*value = ksu_su_compat_enabled ? 1 : 0;/*value = static_key_enabled(\&ksu_su_compat_enabled) ? 1 : 0;/' "$SUC"
+              sed -i 's|^    ksu_su_compat_enabled = enable;$|    if (enable) static_branch_enable(\&ksu_su_compat_enabled); else static_branch_disable(\&ksu_su_compat_enabled);|' "$SUC"
+              sed -i 's/if (!ksu_su_compat_enabled)/if (!static_key_enabled(\&ksu_su_compat_enabled))/' "$SUC"
+              sed -i 's/^extern bool ksu_su_compat_enabled;$/extern struct static_key_true ksu_su_compat_enabled;/' "$SUCH"
+            fi
+
+            EVENT="SukiSU_src/kernel/sulog/event.c"
+            if [ -f "$EVENT" ]; then
+              grep -q '#include <linux/uaccess.h>' "$EVENT" || sed -i '1i #include <linux/uaccess.h>' "$EVENT"
+              sed -i 's/\bstrncpy_from_user_nofault(/strncpy_from_user(/g' "$EVENT"
+            fi
+          fi
+
+          printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "KSU_FIX_OK" "drivers/kernelsu ok" >> "$STEPS_LOG"
+
+      - name: 🔗 Símbolos que el kernel espera de SukiSU-Nova
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/device_kernel"
+          F=$(find -L drivers/kernelsu -name selinux_hide.c -print -quit)
+          [ -n "$F" ] || { echo "::error::selinux_hide.c no encontrado"; exit 1; }
+          sed -i 's/^static bool ksu_selinux_hide_enabled __read_mostly/bool ksu_selinux_hide_enabled __read_mostly/' "$F"
+          grep -q '^bool ksu_selinux_hide_enabled __read_mostly' "$F" || { echo "::error::ksu_selinux_hide_enabled sigue static"; exit 1; }
+          if ! grep -q '^struct selinux_state fake_state;' "$F"; then
+            printf '%s\n' '' '#include <linux/mutex.h>' '#include <security.h>' \
+              'struct selinux_state fake_state;' \
+              'struct mutex *ksu_selinux_status_lock = NULL;' >> "$F"
+          fi
+          tail -n 4 "$F"
+
+      - name: Diagnose fs/stat.c return-type build break (read-only)
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          echo "== Diagnostico de solo lectura - no modifica nada, no puede romper el build =="
+          echo "== error real: ../fs/stat.c:103:1: error: non-void function does not return a value [-Werror,-Wreturn-type] =="
+          echo
+          echo "########## fs/stat.c lineas 1-40 (includes / contexto inicial) ##########"
+          sed -n '1,40p' fs/stat.c
+          echo
+          echo "########## fs/stat.c lineas 60-140 (alrededor de la linea 103) ##########"
+          sed -n '60,140p' fs/stat.c
+          echo
+          echo "########## grep de firmas de funcion antes de la linea 103 (para ubicar donde empieza) ##########"
+          grep -n '^[A-Za-z].*(' fs/stat.c | awk -F: '$1 < 103' | tail -5
+          echo
+          echo "########## fin del diagnostico ##########"
+
+      - name: Fix fs/stat.c vfs_getattr_nosec missing return (no behavior change)
+        working-directory: device_kernel
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          echo "== fs/stat.c: vfs_getattr_nosec no retorna en ningun path - restaurando el bloque final stock =="
+          python3 - <<'PYEOF'
+          import sys
+          p = 'fs/stat.c'
+          s = open(p, encoding='utf-8', errors='surrogateescape').read()
+
+          fn = 'int vfs_getattr_nosec('
+          n = s.count(fn)
+          if n != 1:
+              sys.exit('::error::anchor0 (vfs_getattr_nosec def) hits=%d - NOT applied' % n)
+
+          idx = s.index(fn)
+          body_start = s.index('{', idx)
+          depth = 0
+          i = body_start
+          while i < len(s):
+              if s[i] == '{':
+                  depth += 1
+              elif s[i] == '}':
+                  depth -= 1
+                  if depth == 0:
+                      break
+              i += 1
+          else:
+              sys.exit('::error::vfs_getattr_nosec: unbalanced braces')
+          body_end = i + 1
+          body = s[body_start:body_end]
+
+          if 'return' in body:
+              print('vfs_getattr_nosec already has a return statement - skipping')
+              sys.exit(0)
+
+          anchor = 'STATX_ATTR_AUTOMOUNT;'
+          if body.count(anchor) != 1:
+              sys.exit('::error::anchor1 (STATX_ATTR_AUTOMOUNT line) hits=%d in vfs_getattr_nosec - NOT applied' % body.count(anchor))
+
+          pos = body.index(anchor) + len(anchor)
+          fix = (
+              '\n\n\tif (inode->i_op->getattr)\n'
+              '\t\treturn inode->i_op->getattr(path, stat, request_mask,\n'
+              '\t\t\t\t\t     query_flags);\n\n'
+              '\tgeneric_fillattr(inode, stat);\n'
+              '\treturn 0;'
+          )
+          new_body = body[:pos] + fix + body[pos:]
+          s = s[:body_start] + new_body + s[body_end:]
+          open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
+          print('fs/stat.c: vfs_getattr_nosec missing return path restored')
+          PYEOF
+          grep -q 'generic_fillattr(inode, stat);' fs/stat.c \
+            || { echo "::error::vfs_getattr_nosec fix did not apply"; exit 1; }
+
+      - name: Diagnose missing BakaSU compat symbols (read-only)
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          echo "== Diagnostico de solo lectura - no modifica nada, no puede romper el build =="
+          echo "== error real del linker: undefined symbol fake_state / ksu_selinux_hide_enabled / ksu_selinux_status_lock =="
+          echo "== referenciados por my_setprocattr / my_write_context / my_sel_open_handle_status =="
+          echo
+
+          echo "########## donde se DEFINE ksu_selinux_hide_running (este SI linkea bien, referencia de contraste) ##########"
+          grep -rn "^bool ksu_selinux_hide_running\|^.*bool ksu_selinux_hide_running __read_mostly" . --include='*.c' 2>/dev/null
+
+          echo
+          echo "########## busqueda de fake_state (definicion real, no solo 'extern') en todo el arbol ##########"
+          grep -rn "fake_state" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
+
+          echo
+          echo "########## busqueda de ksu_selinux_hide_enabled en todo el arbol ##########"
+          grep -rn "ksu_selinux_hide_enabled" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
+
+          echo
+          echo "########## busqueda de ksu_selinux_status_lock en todo el arbol ##########"
+          grep -rn "ksu_selinux_status_lock" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
+
+          echo
+          echo "########## busqueda de bakasu_fake_status_init / late_initcall cercano (suele inicializar estos 3 juntos) ##########"
+          grep -rn "bakasu_fake_status_init\|fake_status_initialize_key" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
+
+          echo
+          echo "########## security/selinux/ss/services.c lineas 3800-3910 (donde antes vimos ksu_selinux_hide_running) ##########"
+          sed -n '3800,3910p' security/selinux/ss/services.c 2>/dev/null || echo "(no existe ese rango de lineas en este arbol)"
+
+          echo
+          echo "########## services.c linea 1587 (referencia exacta del linker a fake_state) ##########"
+          sed -n '1570,1600p' security/selinux/ss/services.c 2>/dev/null || echo "(archivo no encontrado)"
+
+          echo
+          echo "########## selinuxfs.c lineas 240-260 (referencia exacta del linker a ksu_selinux_hide_enabled / ksu_selinux_status_lock) ##########"
+          sed -n '240,260p' security/selinux/selinuxfs.c 2>/dev/null || echo "(archivo no encontrado)"
+
+          echo
+          echo "########## fin del diagnostico ##########"
 
       - name: 🚀 Build Process
         id: build
         uses: ./.github/workflows/build-process
-
-      - name: 🗂️ Recopilar logs de compilación y .config
-        id: collect_logs
-        if: ${{ always() }}
-        shell: bash
-        run: |
-          mkdir -p "$LOG_DIR"
-          K="$GITHUB_WORKSPACE/device_kernel"
-          [ -f "$K/out/.config" ] && cp -f "$K/out/.config" "$LOG_DIR/dotconfig.txt" || true
-          for f in "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log" "$K/error.log"; do
-            if [ -f "$f" ]; then
-              cp -f "$f" "$LOG_DIR/$(basename "$f")"
-            fi
-          done
-          find "$K" -maxdepth 2 -name '*.log' -exec cp -f {} "$LOG_DIR/" \; 2>/dev/null || true
 
       - name: 📦 Package AnyKernel3 Flash Zip
         id: pack
         if: env.PACK_METHOD == 'AnyKernel3'
         shell: bash
         run: |
-          mkdir -p "$LOG_DIR"
           set -euo pipefail
-          {
-            TIME=$(date +"%Y%m%d%H%M%S")
-            KERNEL_DIR="${GITHUB_WORKSPACE}/device_kernel"
-            TMP_DIR="${KERNEL_DIR}/tmp"
-            IMG_PATH="${KERNEL_DIR}/out/arch/arm64/boot/Image"
-            cd "${KERNEL_DIR}"
-            if [[ ! -f "${IMG_PATH}" ]]; then
-              echo "::error::❌ Build failed, Image not found"
-              exit 1
-            fi
-            IMG_SIZE=$(du -h "${IMG_PATH}" | awk '{print $1}')
-            echo "✅ Kernel image detected | Size: ${IMG_SIZE}"
-            rm -rf "${TMP_DIR}"
-            mkdir -p "${TMP_DIR}"
+          printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "PACK_START" "AnyKernel3" >> "$STEPS_LOG"
+          TIME=$(date +"%Y%m%d%H%M%S")
+          KERNEL_DIR="${GITHUB_WORKSPACE}/device_kernel"
+          TMP_DIR="${KERNEL_DIR}/tmp"
+          IMG_PATH="${KERNEL_DIR}/out/arch/arm64/boot/Image"
+          cd "${KERNEL_DIR}"
+          if [[ ! -f "${IMG_PATH}" ]]; then
+            echo "::error::❌ Build failed, Image not found"
+            exit 1
+          fi
+          IMG_SIZE=$(du -h "${IMG_PATH}" | awk '{print $1}')
+          echo "✅ Kernel image detected | Size: ${IMG_SIZE}"
+          rm -rf "${TMP_DIR}"
+          mkdir -p "${TMP_DIR}"
 
-            AK3_DIR="${KERNEL_DIR}/AnyKernel3"
-            if [[ ! -d "${AK3_DIR}" ]]; then
-              echo "::error::❌ AnyKernel3 not found in ${AK3_DIR}"
-              exit 1
-            fi
-            if [[ -d "${AK3_DIR}" ]]; then
-              curl -fsSL --retry 3 https://raw.githubusercontent.com/joel27/NonGKI_Kernel_Build_2nd/mainline/Patches/anykernel.sh -o "${AK3_DIR}/anykernel.sh"
-              chmod +x "${AK3_DIR}/anykernel.sh"
-              sed -i \
-                -e 's/^name=.*/name="11U-Resukisu"/' \
-                -e 's/^do\.devicecheck=.*/do.devicecheck=0/' \
-                -e 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1/' \
-                -e 's/^BLOCK=.*/BLOCK=boot/' \
-                "${AK3_DIR}/anykernel.sh"
-            fi
+          AK3_DIR="${KERNEL_DIR}/AnyKernel3"
+          if [[ ! -d "${AK3_DIR}" ]]; then
+            echo "::error::❌ AnyKernel3 not found in ${AK3_DIR}"
+            exit 1
+          fi
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/joel27/NonGKI_Kernel_Build_2nd/mainline/Patches/anykernel.sh -o "${AK3_DIR}/anykernel.sh"
+          chmod +x "${AK3_DIR}/anykernel.sh"
+          sed -i \
+            -e 's/^name=.*/name="11U-SukiSU-NOVA"/' \
+            -e 's/^do\.devicecheck=.*/do.devicecheck=0/' \
+            -e 's/^IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=1/' \
+            -e 's/^BLOCK=.*/BLOCK=boot/' \
+            "${AK3_DIR}/anykernel.sh"
 
-            cp -v "${IMG_PATH}" "${TMP_DIR}/Image"
-            if [[ "${{ env.PACK_KMODULES }}" == "true" ]]; then
-              MOD_DIR="${TMP_DIR}/modules/vendor/lib/modules"
-              mkdir -p "${MOD_DIR}"
-              find . -name "*.ko" -type f -print0 | xargs -0 cp -t "${MOD_DIR}/" 2>/dev/null || true
-              module_count=$(find "${MOD_DIR}" -name "*.ko" | wc -l)
-              [[ ${module_count} -eq 0 ]] && rm -rf "${TMP_DIR}/modules"
-            fi
-            [[ -d "${AK3_DIR}" ]] && cp -rp "${AK3_DIR}"/* "${TMP_DIR}/"
-            cd "${TMP_DIR}"
-            7za a -tzip -mx9 -mmt=on package.zip ./* >/dev/null
-            cd "${GITHUB_WORKSPACE}"
+          cp -v "${IMG_PATH}" "${TMP_DIR}/Image"
+          if [[ "${{ env.PACK_KMODULES }}" == "true" ]]; then
+            MOD_DIR="${TMP_DIR}/modules/vendor/lib/modules"
+            mkdir -p "${MOD_DIR}"
+            find . -name "*.ko" -type f -print0 | xargs -0 cp -t "${MOD_DIR}/" 2>/dev/null || true
+            module_count=$(find "${MOD_DIR}" -name "*.ko" | wc -l)
+            [[ ${module_count} -eq 0 ]] && rm -rf "${TMP_DIR}/modules"
+          fi
+          cp -rp "${AK3_DIR}"/* "${TMP_DIR}/"
+          cd "${TMP_DIR}"
+          7za a -tzip -mx9 -mmt=on package.zip ./* >/dev/null
+          cd "${GITHUB_WORKSPACE}"
 
-            FINAL_ZIP="Kernel-Resukisu-TechMaster-11U-${TIME}.zip"
-            cp -fp "${TMP_DIR}/package.zip" "${FINAL_ZIP}"
-            echo "PACK_NAME=${FINAL_ZIP}" >> "${GITHUB_ENV}"
-            echo "✅ Zip generado: ${FINAL_ZIP}"
-            rm -rf "${TMP_DIR}"
-          } 2>&1 | tee "$LOG_DIR/pack.log"
+          FINAL_ZIP="Kernel-SukiSU-NOVA-TechMaster-11U-${TIME}.zip"
+          cp -fp "${TMP_DIR}/package.zip" "${FINAL_ZIP}"
+          echo "PACK_NAME=${FINAL_ZIP}" >> "${GITHUB_ENV}"
+          echo "✅ Zip generado: ${FINAL_ZIP}"
+          rm -rf "${TMP_DIR}"
 
       - name: 🚀 Upload Artifact to Actions
         id: upload
         uses: actions/upload-artifact@v7
         if: env.PACK_METHOD == 'AnyKernel3'
         with:
-          name: Star-Kernel-Resukisu-Tech
+          name: Star-Kernel-SukiSU-NOVA-Tech
           path: ${{ env.PACK_NAME }}
           compression-level: 0
+
+      - name: 📝 Recolectar timeline y logs de compilación
+        id: collect_logs
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          K="${GITHUB_WORKSPACE}/device_kernel"
+          LDIR="${LOG_DIR:-${GITHUB_WORKSPACE}/logs}"
+          mkdir -p "$LDIR"
+
+          [ -f "${STEPS_LOG:-}" ] && cp -f "$STEPS_LOG" "$LDIR/steps-timeline.log" || true
+          find "${GITHUB_WORKSPACE}" -maxdepth 4 -name '*.log' -not -path '*/.git/*' \
+            -exec cp -f {} "$LDIR/" \; 2>/dev/null || true
+          [ -f "$K/out/.config" ] && cp -f "$K/out/.config" "$LDIR/dotconfig.txt" || true
+
+          {
+            echo "=== ARCHIVOS EN $LDIR ==="
+            ls -lh "$LDIR" 2>/dev/null || true
+            for f in "$LDIR"/*.log; do
+              [ -f "$f" ] || continue
+              echo "--- $(basename "$f") (últimas 60 líneas) ---"
+              tail -n 60 "$f"
+            done
+          } > "$LDIR/error-tail.txt"
 
       - name: 📝 Informe de compilación (éxito o fallo)
         id: report
@@ -310,17 +499,16 @@ jobs:
           O_FGETPRIORITY: ${{ steps.fgetpriority.outcome }}
           O_VPNHIDE: ${{ steps.vpnhide.outcome }}
           O_STOCK: ${{ steps.stock.outcome }}
-          O_TREE: ${{ steps.tree_check.outcome }}
+          O_KSU_FIX: ${{ steps.ksu_fix.outcome }}
           O_BUILD: ${{ steps.build.outcome }}
-          O_COLLECT: ${{ steps.collect_logs.outcome }}
           O_PACK: ${{ steps.pack.outcome }}
           O_UPLOAD: ${{ steps.upload.outcome }}
         run: |
-          mkdir -p "$LOG_DIR"
           K="$GITHUB_WORKSPACE/device_kernel"
-          R="$LOG_DIR/build-report.txt"
+          LDIR="${LOG_DIR:-$GITHUB_WORKSPACE/logs}"
+          R="$GITHUB_WORKSPACE/build-report.txt"
           B=""
-          for c in "$LOG_DIR/build_full.log" "$LOG_DIR/build.log" "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log" "$LOG_DIR/error.log"; do
+          for c in "$K/build_full.log" "$K/build.log" "$K/out/build.log" "$GITHUB_WORKSPACE/build_full.log" "$LDIR/build_full.log" "$LDIR/build.log"; do
             if [ -f "$c" ]; then B="$c"; break; fi
           done
           case "$JOB_STATUS" in
@@ -329,124 +517,64 @@ jobs:
             *)         RES="❌ FALLO" ;;
           esac
           NOW=$(date +%s); DUR=$(( NOW - ${T0:-$NOW} ))
-          REL=""
-          if [ -f "$K/out/include/generated/utsrelease.h" ]; then
-            REL=$(sed -n 's/^#define UTS_RELEASE "\(.*\)"/\1/p' "$K/out/include/generated/utsrelease.h")
-          fi
           {
-            echo "===== Xiaomi 11U (Resukisu): informe de compilación ====="
+            echo "===== Xiaomi 11U (SukiSU-Kernel): informe de compilación ====="
             echo "Resultado: $RES"
             echo "Inicio (UTC): ${START_UTC:-n/d} | fin (UTC): $(date -u '+%F %T') | duración: $((DUR/60)) min $((DUR%60)) s"
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (intento $GITHUB_RUN_ATTEMPT)"
-            echo "Kernel: $KERNEL_SOURCE @ $KERNEL_BRANCH | commit: $(git -C "$K" log -1 --format='%h %s' 2>/dev/null || echo n/d)"
+            echo "Kernel: $KERNEL_SOURCE @ $KERNEL_BRANCH"
             echo "Defconfig: $DEFCONFIG_NAME | merge de configs: $BUILD_OTHER_CONFIG"
-            echo "Versión del kernel compilado: ${REL:-(no se llegó a generar)}"
-            case "$REL" in *-dirty*) echo "AVISO: la versión lleva -dirty";; esac
-            case "$REL" in *+) echo "AVISO: la versión termina en + (el árbol quedó modificado por los parches)";; esac
-            CCV=$(grep -m1 '^CONFIG_CC_VERSION_TEXT=' "$K/out/.config" 2>/dev/null | cut -d= -f2- | tr -d '"')
-            echo "Compilador: ${CCV:-n/d} | origen: $CLANG_SOURCE"
-            echo
-            echo "--- Componentes ---"
-            if [ -d "$K/KernelSU" ]; then
-              echo "KernelSU: $(git -C "$K/KernelSU" log -1 --format='%h %s' 2>/dev/null)"
-            fi
-            if [ -f "$K/out/arch/arm64/boot/Image" ]; then
-              echo "KernelSU/BakaSU dentro de la Image: $(LC_ALL=C grep -aoE 'v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?-[0-9a-f]{8}' "$K/out/arch/arm64/boot/Image" | sort -u | head -n 3 | tr '\n' ' ')"
-            fi
-            if [ -f "$B" ]; then
-              grep -m1 '^-- BakaSU version name' "$B" || true
-              grep -m1 '^-- BakaSU version code' "$B" || true
-            fi
-            SV=$(sed -n 's/^#define SUSFS_VERSION "\(.*\)"/\1/p' "$K/include/linux/susfs.h" 2>/dev/null | head -n1)
-            echo "SUSFS: ${SV:-no presente} ($(grep -c '^CONFIG_KSU_SUSFS_[A-Z_]*=y' "$K/out/.config" 2>/dev/null) opciones activas)"
-            if [ -d "$K/NoMount" ]; then
-              echo "NoMount: $(git -C "$K/NoMount" describe --tags --always 2>/dev/null) | CONFIG_NOMOUNT: $(grep -c '^CONFIG_NOMOUNT=[ym]' "$K/out/.config" 2>/dev/null)"
-            else
-              echo "NoMount: no integrado"
-            fi
             echo
             echo "--- Resultado por paso ---"
             culprit=""
-            for s in CHECKOUT ENV READY SUSFS NOKPROBE EXTRA REKERNEL DROID BASEBAND NOMOUNT FGETPRIORITY VPNHIDE STOCK TREE BUILD COLLECT PACK UPLOAD; do
+            for s in CHECKOUT ENV READY SUSFS NOKPROBE EXTRA REKERNEL DROID BASEBAND NOMOUNT FGETPRIORITY VPNHIDE STOCK KSU_FIX BUILD PACK UPLOAD; do
               v="O_$s"
               printf '%-12s %s\n' "$s" "${!v}"
               if [ -z "$culprit" ] && [ "${!v}" = "failure" ]; then culprit="$s"; fi
             done
-            [ "$JOB_STATUS" = "success" ] || echo "Primer paso con fallo: ${culprit:-(cancelado o sin determinar)}"
-            echo
-            echo "--- Configuración relevante (.config) ---"
-            if [ -f "$K/out/.config" ]; then
-              grep -E '^(# )?CONFIG_(KSU|LTO_CLANG|LTO_NONE|CFI_CLANG|HEADERS_INSTALL|LOCALVERSION=)|NOMOUNT|FGETPRIORITY|VPNHIDE' "$K/out/.config" | head -n 45
-            else
-              echo "(no se llegó a generar .config)"
+            [ "$JOB_STATUS" = "success" ] || echo "Primera fase con fallo: ${culprit:-(cancelado o sin determinar)}"
+            if [ -f "$LDIR/steps-timeline.log" ]; then
+              echo
+              echo "--- Timeline de pasos ---"
+              cat "$LDIR/steps-timeline.log"
             fi
-            echo
-            echo "--- Opciones opcionales (pedido en el workflow frente a lo que quedó en el .config) ---"
-            for pair in "FGETPRIORITY:$FGETPRIORITY_ENABLE" "VPNHIDE:$VPNHIDE_ENABLE" "NOMOUNT:$NOMOUNT_ENABLE"; do
-              sym=${pair%%:*}; want=${pair#*:}
-              have=$(grep -c "^CONFIG_${sym}=[ym]" "$K/out/.config" 2>/dev/null)
-              echo "$sym: pedido=$want | en .config=$([ "${have:-0}" -gt 0 ] && echo sí || echo no)"
-              if [ "$want" = "true" ] && [ "${have:-0}" = "0" ]; then
-                echo "AVISO: $sym está activado en el workflow pero NO quedó en el .config (la acción pudo omitirse)"
-              fi
-            done
-            echo
-            echo "--- Logs recopilados en $LOG_DIR ---"
-            ls -lh "$LOG_DIR" 2>/dev/null || true
-            echo
-            echo "--- Compilación ---"
-            if [ -f "$B" ]; then
-              echo "Log analizado: $B"
-              echo "warnings: $(grep -c ' warning: ' "$B")  | errores: $(grep -c -E ' error: |\*\*\* ' "$B")"
-              echo "Warnings por tipo (top 12):"
-              grep ' warning: ' "$B" | sed -nE 's/.*\[(-W[A-Za-z0-9=_+-]+)\]$/\1/p' | sort | uniq -c | sort -rn | head -n 12
-            else
-              echo "(no se encontró el log de compilación en las rutas habituales; logs presentes en el workspace:)"
-              find "$GITHUB_WORKSPACE" -maxdepth 3 -name '*.log' -not -path '*/out/*' 2>/dev/null | head -n 15
-            fi
-            echo
-            if [ -f "$K/out/arch/arm64/boot/Image" ]; then
-              echo "Image: $(stat -c %s "$K/out/arch/arm64/boot/Image") bytes"
-            fi
-            if [ -n "$PACK_NAME" ] && [ -f "$GITHUB_WORKSPACE/$PACK_NAME" ]; then
-              echo "ZIP: $PACK_NAME | $(stat -c %s "$GITHUB_WORKSPACE/$PACK_NAME") bytes"
-              echo "sha256: $(sha256sum "$GITHUB_WORKSPACE/$PACK_NAME" | cut -d' ' -f1)"
-            fi
-            if [ "$JOB_STATUS" != "success" ]; then
+            if [ -n "$B" ] && [ -f "$B" ]; then
               echo
               echo "--- Errores detectados (máx. 60) ---"
-              if [ -f "$B" ]; then
-                grep -n -i -E 'error:|\*\*\* |undefined (reference|symbol)|fatal error|ld\.lld: error|clang(-[0-9]+)?: error|no space left|cannot allocate memory|Hunk #[0-9]+ FAILED|rejects? |can.t find|permission denied' "$B" | grep -v 'No such file or directory' | head -n 60
-                echo
-                echo "--- Final del log (120 líneas) ---"
-                tail -n 120 "$B"
-              else
-                echo "(no hay log de compilación: el fallo ocurrió antes de compilar o el log está en otra ruta; mira el paso indicado arriba)"
-              fi
+              grep -n -i -E 'error:|\*\*\* |undefined (reference|symbol)|fatal error|ld\.lld: error|clang(-[0-9]+)?: error|Hunk #[0-9]+ FAILED' "$B" | head -n 60 || true
               echo
-              echo "--- Archivos .rej (parches rechazados) ---"
-              find "$K" -name '*.rej' -not -path '*/out/*' 2>/dev/null | head -n 30
+              echo "--- Final del log (80 líneas) ---"
+              tail -n 80 "$B"
+            elif [ -f "$LDIR/error-tail.txt" ]; then
+              echo
+              echo "--- Cola de logs recolectados ---"
+              cat "$LDIR/error-tail.txt"
             fi
-            echo
-            echo "--- Recursos del runner ---"
-            df -h / | tail -n 2
-            free -h | head -n 2
           } > "$R" 2>&1
-
           {
-            echo "### $RES · Xiaomi 11U (Resukisu)"
-            echo
+            echo "### $RES · Xiaomi 11U (SukiSU-Kernel)"
             echo '```'
             head -n 90 "$R"
             echo '```'
-            echo "Informe y logs completos en el artifact **Star-Kernel-Resukisu-Report-$GITHUB_RUN_NUMBER**."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 📤 Subir informe y logs
+      - name: 📤 Subir informe de compilación
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: Star-Kernel-Resukisu-Report-${{ github.run_number }}
-          path: ${{ env.LOG_DIR }}
+          name: Star-Kernel-SukiSU-Kernel-Report-${{ github.run_number }}
+          path: build-report.txt
           retention-days: 14
           if-no-files-found: warn
+
+      - name: 📝 Upload Build Logs Artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: Star-Kernel-SukiSU-Kernel-Logs-${{ github.run_number }}
+          path: |
+            logs/
+            device_kernel/build_full.log
+            device_kernel/build.log
+          retention-days: 14
+          if-no-files-found: ignore
