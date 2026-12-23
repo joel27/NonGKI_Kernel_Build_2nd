@@ -62,7 +62,7 @@ env:
   PACK_METHOD: "AnyKernel3"
   PACK_KMODULES: "false"
 
-  KERNELSU_METHOD: "shell"
+  KERNELSU_METHOD: "manual"
   KERNELSU_SUS_PATCH: "false"
 
   PATCHES_SOURCE: "joel27/NonGKI_Kernel_Patches"
@@ -387,6 +387,13 @@ jobs:
 
           echo
           echo "########## fin del diagnostico ##########"
+
+      - name: 🔎 Diagnóstico exec.c
+        run: |
+          cd "$GITHUB_WORKSPACE/device_kernel"
+          git status --short | head -20
+          git diff fs/exec.c
+          sed -n '1930,1962p' fs/exec.c 
 
       - name: 🚀 Build Process
         id: build
