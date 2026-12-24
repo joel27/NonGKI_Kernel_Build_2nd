@@ -27,7 +27,7 @@ on:
       defconfig:
         description: "Defconfig (ruta dentro de arch/arm64/configs)"
         type: string
-        default: "vendor/star_defconfig"
+        default: "vendor/star2_defconfig"
       root_mode:
         description: "KSU-Susfs (BakaSU + SUSFS) / KSU (BakaSU sin SUSFS) / Vanilla (sin root)"
         type: string
