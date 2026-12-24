@@ -56,6 +56,26 @@ on:
         description: "Fallar si NoMount no se aplica limpio (si no, se compila sin él)"
         type: boolean
         default: false
+      clang:
+        description: "Compilador (zyc-16 / llvm-17)"
+        type: string
+        default: "zyc-16"
+      lto:
+        description: "LTO (none / thin / full)"
+        type: string
+        default: "none"
+      cfi:
+        description: "CFI Clang (requiere LTO thin o full)"
+        type: boolean
+        default: false
+      uapi_test:
+        description: "Compile test de headers UAPI (puede romper el build)"
+        type: boolean
+        default: false
+      bpf_sk:
+        description: "BPF SKMSG / SOCKMAP"
+        type: boolean
+        default: false
       headers_preinit:
         description: "Generar headers UAPI antes de compilar (para el preinit de BakaSU)"
         type: boolean
@@ -102,6 +122,33 @@ on:
         description: "Fallar si NoMount no se aplica limpio (si no, se compila sin él)"
         type: boolean
         default: false
+      clang:
+        description: "Compilador"
+        type: choice
+        options:
+          - zyc-16
+          - llvm-17
+        default: zyc-16
+      lto:
+        description: "LTO"
+        type: choice
+        options:
+          - none
+          - thin
+          - full
+        default: none
+      cfi:
+        description: "CFI Clang (requiere LTO thin o full)"
+        type: boolean
+        default: false
+      uapi_test:
+        description: "Compile test de headers UAPI (puede romper el build)"
+        type: boolean
+        default: false
+      bpf_sk:
+        description: "BPF SKMSG / SOCKMAP"
+        type: boolean
+        default: false
       headers_preinit:
         description: "Generar headers UAPI antes de compilar (para el preinit de BakaSU)"
         type: boolean
@@ -134,6 +181,11 @@ env:
   NOMOUNT_REQUIRED: "${{ inputs.nomount_required }}"
   HEADERS_PREINIT: "${{ inputs.headers_preinit }}"
   SUSFS_ENABLE: "${{ inputs.root_mode == 'KSU-Susfs' }}"
+  CLANG_CHOICE: ${{ inputs.clang }}
+  LTO_MODE: ${{ inputs.lto }}
+  CFI_ENABLE: ${{ inputs.cfi }}
+  UAPI_TEST: ${{ inputs.uapi_test }}
+  BPF_SK: ${{ inputs.bpf_sk }}
 
   # ── Toolchain ───────────────────────────────────────────────────────
   CLANG_SOURCE: "https://github.com/ZyCromerZ/Clang/releases/download/16.0.6-20260807-release/Clang-16.0.6-20260807.tar.gz"
@@ -316,6 +368,11 @@ jobs:
               done
               if [ "$ok" = 1 ] && "$d/clang" --version >/dev/null 2>&1; then CLANG_BIN="$d"; break; fi
             done < <(find "$GITHUB_WORKSPACE" "$HOME" -maxdepth 6 -path '*/bin/clang' 2>/dev/null)
+            if [ "$CLANG_CHOICE" = "llvm-17" ]; then
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q clang-17 lld-17 llvm-17
+              CLANG_BIN=/usr/lib/llvm-17/bin
+              echo "CLANG_SOURCE=apt clang-17 (Ubuntu)" >> "$GITHUB_ENV"
+            fi
             if [ -z "$CLANG_BIN" ]; then
               echo "build-env no dejó un toolchain completo: se descarga CLANG_SOURCE"
               mkdir -p "$GITHUB_WORKSPACE/clang"
@@ -606,7 +663,29 @@ jobs:
               echo "Modo ligero: LTO y CFI desactivados"
               scripts/config --file out/.config -e LTO_NONE -d LTO_CLANG -d CFI_CLANG -d CFI_PERMISSIVE
             fi
+            # --- Extras pedidos desde el formulario ---
+            WANT=""
+            case "$LTO_MODE" in
+              thin) scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -e THINLTO; WANT="LTO_CLANG THINLTO" ;;
+              full) scripts/config --file out/.config -d LTO_NONE -e LTO_CLANG -d THINLTO; WANT="LTO_CLANG" ;;
+            esac
+            if [ "$CFI_ENABLE" = "true" ]; then
+              if [ "$LTO_MODE" = "none" ]; then echo "::error::CFI necesita LTO thin o full"; exit 1; fi
+              scripts/config --file out/.config -e CFI_CLANG; WANT="$WANT CFI_CLANG"
+            fi
+            if [ "$UAPI_TEST" = "true" ]; then
+              scripts/config --file out/.config -e HEADERS_INSTALL -e UAPI_HEADER_TEST
+              WANT="$WANT HEADERS_INSTALL UAPI_HEADER_TEST"
+            fi
+            if [ "$BPF_SK" = "true" ]; then
+              scripts/config --file out/.config -e BPF_STREAM_PARSER -e BPF_SKMSG -e BPF_SOCKMAP
+              WANT="$WANT BPF_STREAM_PARSER BPF_SKMSG BPF_SOCKMAP"
+            fi
             make O=out olddefconfig
+            for s in $WANT; do
+              if grep -q "^CONFIG_$s=y" out/.config; then echo "OK: CONFIG_$s"
+              else echo "::notice::CONFIG_$s no quedó activado (no existe o le falta una dependencia)"; fi
+            done
             cp out/.config "$LOG_DIR/dotconfig.txt"
             echo "--- KernelSU / SUSFS ---"
             grep -E '^(# )?CONFIG_KSU' out/.config || true
@@ -1005,6 +1084,7 @@ jobs:
             echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (intento $GITHUB_RUN_ATTEMPT)"
             echo "Kernel: $KERNEL_SOURCE @ $KERNEL_BRANCH | commit: $(git -C "$K" log -1 --format='%h %s' 2>/dev/null || echo n/d)"
             echo "Defconfig: $DEFCONFIG_NAME | modo ligero: $LITE_BUILD | root: $ROOT_MODE | merge QGKI: $BUILD_OTHER_CONFIG"
+            echo "Clang: $CLANG_CHOICE | LTO: $LTO_MODE | CFI: $CFI_ENABLE | UAPI test: $UAPI_TEST | BPF SK: $BPF_SK"
             echo "Versión del kernel compilado: ${REL:-(no se llegó a generar)}"
             case "$REL" in *-dirty*) echo "AVISO: la versión aún lleva -dirty";; esac
             case "$REL" in *+) echo "AVISO: la versión termina en + (el árbol quedó modificado por los parches)";; esac
