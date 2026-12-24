@@ -395,6 +395,16 @@ jobs:
           git diff fs/exec.c
           sed -n '1930,1962p' fs/exec.c 
 
+      - name: 🩹 Restaurar super.c y exec.c del repo
+        run: |
+          cd "$GITHUB_WORKSPACE/device_kernel"
+          echo "== archivos modificados en fs/ =="
+          git status --short -- fs
+          echo "== qué se cambió =="
+          git diff -- fs/super.c fs/exec.c | head -80
+          git checkout -- fs/super.c fs/exec.c
+          grep -n "susfs_is_sdcard_android_data_not_decrypted" fs/super.c
+
       - name: 🚀 Build Process
         id: build
         uses: ./.github/workflows/build-process
