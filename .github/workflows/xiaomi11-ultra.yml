@@ -33,7 +33,10 @@ env:
   # SukiSU-Nova (referencia de PROBAR.yml)
   SUKISU_REPO: "https://github.com/joel27/SukiSU-Nova.git"
   SUKISU_BRANCH: "builtin-new"
-  SUKISU_PIN: "5a3ec4145059ed2c4f22c70a16a28a616e104c33"
+  SUKISU_PIN: "5a3ec4145059ed2c4f22c70a16a28a616e104c33"   # "" = usar la punta de la rama
+
+  # true = sin CFI ni LTO (como hyperos.yml)
+  LITE_BUILD: "true"
 
   KERNELSU_SOURCE: ""
   KERNELSU_BRANCH: ""
@@ -207,205 +210,97 @@ jobs:
           printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "KSU_FIX_START" "pin=${SUKISU_PIN:0:8}" >> "$STEPS_LOG"
 
           if [ ! -f "drivers/kernelsu/Kconfig" ]; then
-            echo "::warning::drivers/kernelsu/Kconfig no existe; reparando integración de SukiSU-Nova..."
-            if [ -f "SukiSU_src/kernel/Kconfig" ]; then
-              rm -rf drivers/kernelsu drivers/KernelSU
-              ln -sfn ../SukiSU_src/kernel drivers/kernelsu
-            elif [ -f "KernelSU/kernel/Kconfig" ]; then
-              rm -rf drivers/kernelsu drivers/KernelSU
-              ln -sfn ../KernelSU/kernel drivers/kernelsu
-            else
-              rm -rf SukiSU_src KernelSU drivers/kernelsu drivers/KernelSU
-              git clone --filter=blob:none --no-checkout -b "${{ env.SUKISU_BRANCH }}" "${{ env.SUKISU_REPO }}" SukiSU_src
-              git -C SukiSU_src fetch --depth=1 origin "${{ env.SUKISU_PIN }}" \
-                || git -C SukiSU_src fetch origin "${{ env.SUKISU_PIN }}"
-              git -C SukiSU_src checkout --detach "${{ env.SUKISU_PIN }}"
-              ln -sfn ../SukiSU_src/kernel drivers/kernelsu
-            fi
+            echo "::warning::drivers/kernelsu/Kconfig no existe; clonando SukiSU-Nova..."
+            rm -rf SukiSU_src drivers/kernelsu drivers/KernelSU
+            git clone -b "${SUKISU_BRANCH}" "${SUKISU_REPO}" SukiSU_src
+            ln -sfn ../SukiSU_src/kernel drivers/kernelsu
           fi
-
           test -f "drivers/kernelsu/Kconfig" || { echo "::error::Sigue faltando drivers/kernelsu/Kconfig"; exit 1; }
           grep -q 'kernelsu' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/^endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
 
-          if [ -d "SukiSU_src/kernel" ]; then
-            KIH="SukiSU_src/kernel/kernel_includes.h"
-            if [ -f "$KIH" ] && grep -q '^#include <linux/static_call.h>' "$KIH"; then
-              if ! grep -B1 '^#include <linux/static_call.h>' "$KIH" | grep -q 'KERNEL_VERSION(5, 10, 0)'; then
-                sed -i 's|^#include <linux/static_call.h>$|#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n#include <linux/static_call.h>\n#endif|' "$KIH"
-              fi
-            fi
+          # Fijar la versión: en modo manual build-ready clona la punta de la rama
+          K=$(readlink -f drivers/kernelsu)
+          TOP=$(git -C "$K" rev-parse --show-toplevel)
+          if [ -n "${SUKISU_PIN}" ] && [ "$TOP" != "$(pwd -P)" ]; then
+            git -C "$TOP" cat-file -e "${SUKISU_PIN}^{commit}" 2>/dev/null || git -C "$TOP" fetch -q origin "${SUKISU_PIN}"
+            git -C "$TOP" checkout -q -f --detach "${SUKISU_PIN}"
+          fi
+          echo "SukiSU-Nova: $(git -C "$TOP" remote get-url origin) @ $(git -C "$TOP" log -1 --format='%h %ad' --date=short)"
 
-            SUC="SukiSU_src/kernel/feature/sucompat.c"
-            SUCH="SukiSU_src/kernel/feature/sucompat.h"
-            if [ -f "$SUC" ] && [ -f "$SUCH" ] && ! grep -q 'DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);' "$SUC"; then
-              sed -i 's/^bool ksu_su_compat_enabled __read_mostly = true;$/DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);/' "$SUC"
-              sed -i 's/\*value = ksu_su_compat_enabled ? 1 : 0;/*value = static_key_enabled(\&ksu_su_compat_enabled) ? 1 : 0;/' "$SUC"
-              sed -i 's|^    ksu_su_compat_enabled = enable;$|    if (enable) static_branch_enable(\&ksu_su_compat_enabled); else static_branch_disable(\&ksu_su_compat_enabled);|' "$SUC"
-              sed -i 's/if (!ksu_su_compat_enabled)/if (!static_key_enabled(\&ksu_su_compat_enabled))/' "$SUC"
-              sed -i 's/^extern bool ksu_su_compat_enabled;$/extern struct static_key_true ksu_su_compat_enabled;/' "$SUCH"
+          # Adaptaciones 5.4: solo actúan si la rama las necesita (builtin-new ya las trae)
+          KIH="$K/kernel_includes.h"
+          if [ -f "$KIH" ] && grep -q '^#include <linux/static_call.h>' "$KIH"; then
+            if ! grep -B1 '^#include <linux/static_call.h>' "$KIH" | grep -q 'KERNEL_VERSION(5, 10, 0)'; then
+              sed -i 's|^#include <linux/static_call.h>$|#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)\n#include <linux/static_call.h>\n#endif|' "$KIH"
             fi
-
-            EVENT="SukiSU_src/kernel/sulog/event.c"
-            if [ -f "$EVENT" ]; then
-              grep -q '#include <linux/uaccess.h>' "$EVENT" || sed -i '1i #include <linux/uaccess.h>' "$EVENT"
-              sed -i 's/\bstrncpy_from_user_nofault(/strncpy_from_user(/g' "$EVENT"
-            fi
+          fi
+          SUC="$K/feature/sucompat.c"; SUCH="$K/feature/sucompat.h"
+          if [ -f "$SUC" ] && grep -q '^bool ksu_su_compat_enabled __read_mostly = true;$' "$SUC"; then
+            sed -i 's/^bool ksu_su_compat_enabled __read_mostly = true;$/DEFINE_STATIC_KEY_TRUE(ksu_su_compat_enabled);/' "$SUC"
+            sed -i 's/\*value = ksu_su_compat_enabled ? 1 : 0;/*value = static_key_enabled(\&ksu_su_compat_enabled) ? 1 : 0;/' "$SUC"
+            sed -i 's|^    ksu_su_compat_enabled = enable;$|    if (enable) static_branch_enable(\&ksu_su_compat_enabled); else static_branch_disable(\&ksu_su_compat_enabled);|' "$SUC"
+            sed -i 's/if (!ksu_su_compat_enabled)/if (!static_key_enabled(\&ksu_su_compat_enabled))/' "$SUC"
+            sed -i 's/^extern bool ksu_su_compat_enabled;$/extern struct static_key_true ksu_su_compat_enabled;/' "$SUCH"
           fi
 
           printf "%-21s | %-32s | %s\n" "$(date -u '+%F %T')" "KSU_FIX_OK" "drivers/kernelsu ok" >> "$STEPS_LOG"
 
       - name: 🔗 Símbolos que el kernel espera de SukiSU-Nova
+        working-directory: device_kernel
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE/device_kernel"
           F=$(find -L drivers/kernelsu -name selinux_hide.c -print -quit)
           [ -n "$F" ] || { echo "::error::selinux_hide.c no encontrado"; exit 1; }
-          sed -i 's/^static bool ksu_selinux_hide_enabled __read_mostly/bool ksu_selinux_hide_enabled __read_mostly/' "$F"
-          grep -q '^bool ksu_selinux_hide_enabled __read_mostly' "$F" || { echo "::error::ksu_selinux_hide_enabled sigue static"; exit 1; }
+          # declaraciones adelantadas (sin valor) -> extern
+          { grep -rlE '^static +bool +ksu_selinux_hide_enabled *;' drivers/kernelsu/ || true; } \
+            | xargs -r sed -i -E 's/^static +bool +ksu_selinux_hide_enabled *;/extern bool ksu_selinux_hide_enabled;/'
+          # definición (con valor) -> pública
+          sed -i -E 's/^static +bool +ksu_selinux_hide_enabled( +__read_mostly)? *=/bool ksu_selinux_hide_enabled\1 =/' "$F"
+          if grep -rnE '^static +bool +ksu_selinux_hide_enabled' drivers/kernelsu/; then
+            echo "::error::todavía queda una declaración static"; exit 1
+          fi
           if ! grep -q '^struct selinux_state fake_state;' "$F"; then
             printf '%s\n' '' '#include <linux/mutex.h>' '#include <security.h>' \
               'struct selinux_state fake_state;' \
               'struct mutex *ksu_selinux_status_lock = NULL;' >> "$F"
           fi
-          tail -n 4 "$F"
-
-      - name: Diagnose fs/stat.c return-type build break (read-only)
-        working-directory: device_kernel
-        run: |
-          set -euo pipefail
-          echo "== Diagnostico de solo lectura - no modifica nada, no puede romper el build =="
-          echo "== error real: ../fs/stat.c:103:1: error: non-void function does not return a value [-Werror,-Wreturn-type] =="
-          echo
-          echo "########## fs/stat.c lineas 1-40 (includes / contexto inicial) ##########"
-          sed -n '1,40p' fs/stat.c
-          echo
-          echo "########## fs/stat.c lineas 60-140 (alrededor de la linea 103) ##########"
-          sed -n '60,140p' fs/stat.c
-          echo
-          echo "########## grep de firmas de funcion antes de la linea 103 (para ubicar donde empieza) ##########"
-          grep -n '^[A-Za-z].*(' fs/stat.c | awk -F: '$1 < 103' | tail -5
-          echo
-          echo "########## fin del diagnostico ##########"
-
-      - name: Fix fs/stat.c vfs_getattr_nosec missing return (no behavior change)
-        working-directory: device_kernel
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          echo "== fs/stat.c: vfs_getattr_nosec no retorna en ningun path - restaurando el bloque final stock =="
-          python3 - <<'PYEOF'
-          import sys
-          p = 'fs/stat.c'
-          s = open(p, encoding='utf-8', errors='surrogateescape').read()
-
-          fn = 'int vfs_getattr_nosec('
-          n = s.count(fn)
-          if n != 1:
-              sys.exit('::error::anchor0 (vfs_getattr_nosec def) hits=%d - NOT applied' % n)
-
-          idx = s.index(fn)
-          body_start = s.index('{', idx)
-          depth = 0
-          i = body_start
-          while i < len(s):
-              if s[i] == '{':
-                  depth += 1
-              elif s[i] == '}':
-                  depth -= 1
-                  if depth == 0:
-                      break
-              i += 1
-          else:
-              sys.exit('::error::vfs_getattr_nosec: unbalanced braces')
-          body_end = i + 1
-          body = s[body_start:body_end]
-
-          if 'return' in body:
-              print('vfs_getattr_nosec already has a return statement - skipping')
-              sys.exit(0)
-
-          anchor = 'STATX_ATTR_AUTOMOUNT;'
-          if body.count(anchor) != 1:
-              sys.exit('::error::anchor1 (STATX_ATTR_AUTOMOUNT line) hits=%d in vfs_getattr_nosec - NOT applied' % body.count(anchor))
-
-          pos = body.index(anchor) + len(anchor)
-          fix = (
-              '\n\n\tif (inode->i_op->getattr)\n'
-              '\t\treturn inode->i_op->getattr(path, stat, request_mask,\n'
-              '\t\t\t\t\t     query_flags);\n\n'
-              '\tgeneric_fillattr(inode, stat);\n'
-              '\treturn 0;'
-          )
-          new_body = body[:pos] + fix + body[pos:]
-          s = s[:body_start] + new_body + s[body_end:]
-          open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
-          print('fs/stat.c: vfs_getattr_nosec missing return path restored')
-          PYEOF
-          grep -q 'generic_fillattr(inode, stat);' fs/stat.c \
-            || { echo "::error::vfs_getattr_nosec fix did not apply"; exit 1; }
-
-      - name: Diagnose missing BakaSU compat symbols (read-only)
-        working-directory: device_kernel
-        run: |
-          set -euo pipefail
-          echo "== Diagnostico de solo lectura - no modifica nada, no puede romper el build =="
-          echo "== error real del linker: undefined symbol fake_state / ksu_selinux_hide_enabled / ksu_selinux_status_lock =="
-          echo "== referenciados por my_setprocattr / my_write_context / my_sel_open_handle_status =="
-          echo
-
-          echo "########## donde se DEFINE ksu_selinux_hide_running (este SI linkea bien, referencia de contraste) ##########"
-          grep -rn "^bool ksu_selinux_hide_running\|^.*bool ksu_selinux_hide_running __read_mostly" . --include='*.c' 2>/dev/null
-
-          echo
-          echo "########## busqueda de fake_state (definicion real, no solo 'extern') en todo el arbol ##########"
-          grep -rn "fake_state" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
-
-          echo
-          echo "########## busqueda de ksu_selinux_hide_enabled en todo el arbol ##########"
-          grep -rn "ksu_selinux_hide_enabled" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
-
-          echo
-          echo "########## busqueda de ksu_selinux_status_lock en todo el arbol ##########"
-          grep -rn "ksu_selinux_status_lock" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
-
-          echo
-          echo "########## busqueda de bakasu_fake_status_init / late_initcall cercano (suele inicializar estos 3 juntos) ##########"
-          grep -rn "bakasu_fake_status_init\|fake_status_initialize_key" . --include='*.c' --include='*.h' 2>/dev/null | grep -v "^\./out/"
-
-          echo
-          echo "########## security/selinux/ss/services.c lineas 3800-3910 (donde antes vimos ksu_selinux_hide_running) ##########"
-          sed -n '3800,3910p' security/selinux/ss/services.c 2>/dev/null || echo "(no existe ese rango de lineas en este arbol)"
-
-          echo
-          echo "########## services.c linea 1587 (referencia exacta del linker a fake_state) ##########"
-          sed -n '1570,1600p' security/selinux/ss/services.c 2>/dev/null || echo "(archivo no encontrado)"
-
-          echo
-          echo "########## selinuxfs.c lineas 240-260 (referencia exacta del linker a ksu_selinux_hide_enabled / ksu_selinux_status_lock) ##########"
-          sed -n '240,260p' security/selinux/selinuxfs.c 2>/dev/null || echo "(archivo no encontrado)"
-
-          echo
-          echo "########## fin del diagnostico ##########"
-
-      - name: 🔎 Diagnóstico exec.c
-        run: |
-          cd "$GITHUB_WORKSPACE/device_kernel"
-          git status --short | head -20
-          git diff fs/exec.c
-          sed -n '1930,1962p' fs/exec.c 
+          grep -rnE 'ksu_selinux_hide_enabled( +__read_mostly)?( *=|;)' drivers/kernelsu/ | head -4
 
       - name: 🩹 Restaurar las fuentes .c de fs/
+        working-directory: device_kernel
         run: |
-          cd "$GITHUB_WORKSPACE/device_kernel"
           git log -1 --format='commit compilado: %h %ad'
-          echo "== .c de fs/ modificados por el workflow =="
+          echo "== .c de fs/ modificados por el workflow (antes de restaurar) =="
           git diff --stat -- 'fs/*.c'
           git checkout -- 'fs/*.c'
+
+      - name: 🩺 Ajustes de arranque para star
+        id: boot
+        working-directory: device_kernel
+        run: |
+          set -euo pipefail
+          DEF="arch/arm64/configs/${DEFCONFIG_NAME}"
+          # pstore: si hay bootloop, el panic queda guardado en /sys/fs/pstore
+          printf '\nCONFIG_PSTORE=y\nCONFIG_PSTORE_CONSOLE=y\nCONFIG_PSTORE_RAM=y\nCONFIG_LOCALVERSION=""\n' >> "$DEF"
+          printf -- '--6-g59565037-ab63821773' > .scmversion
+          # Sin CFI/LTO, como tu hyperos.yml (que arranca)
+          if [ "${LITE_BUILD}" = "true" ]; then
+            printf '%s\n' '# CONFIG_CFI_CLANG is not set' '# CONFIG_CFI_PERMISSIVE is not set' \
+              '# CONFIG_LTO_CLANG is not set' 'CONFIG_LTO_NONE=y' >> "$DEF"
+          fi
+          tail -n 10 "$DEF"
 
       - name: 🚀 Build Process
         id: build
         uses: ./.github/workflows/build-process
+
+      - name: 🔎 Verificar configuración final
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          C="$GITHUB_WORKSPACE/device_kernel/out/.config"
+          [ -f "$C" ] && grep -E '^(# )?CONFIG_(CFI_CLANG|LTO_CLANG|LTO_NONE|PSTORE_RAM|PSTORE_CONSOLE|KSU|KSU_SUSFS|MILLET_CORE)[= ]' "$C" || echo "sin .config"
 
       - name: 📦 Package AnyKernel3 Flash Zip
         id: pack
