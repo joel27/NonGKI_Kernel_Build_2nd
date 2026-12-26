@@ -1,4 +1,4 @@
-name: "Kernel SukiSU Nova"
+name: Kernel SukiSU Nova
 
 on:
   workflow_dispatch:
@@ -877,71 +877,6 @@ jobs:
           patch_file('security/selinux/selinuxfs.c', define_global=False)
           FAKE_STATE_EOF
 
-      - name: Mitigar fugas SELinux (timing setprocattr + DirtySepolicy access)
-        id: selinux_leaks
-        working-directory: kernel
-        run: |
-          set -euo pipefail
-          printf "%-21s | %-40s | %s\n" "$(date -u '+%F %T')" "Mitigar fugas SELinux" "timing + DirtySepolicy" >> "$STEPS_LOG"
-          python3 - <<'LEAKS_EOF'
-          import sys
-          HOOKS = 'security/selinux/hooks.c'
-          s = open(HOOKS, encoding='utf-8', errors='surrogateescape').read()
-          OLD1 = """\tif (size && str[0] && str[0] != '\\n') {
-          \t\tif (str[size-1] == '\\n') {
-          \t\t\tstr[size-1] = 0;
-          \t\t\tsize--;
-          \t\t}
-
-          \t\terror = susfs_security_context_to_sid(value, size, &sid, GFP_KERNEL);
-          \t\tif (error)
-          \t\t\treturn error;
-          \t}"""
-          NEW1 = """\tif (size && str[0]) {
-          \t\tif (str[size-1] == '\\n') {
-          \t\t\tstr[size-1] = 0;
-          \t\t\tsize--;
-          \t\t}
-
-          \t\tif (size)
-          \t\t\tsusfs_security_context_to_sid(value, size, &sid, GFP_KERNEL);
-          \t}"""
-          if "if (size)\n\t\t\tsusfs_security_context_to_sid(value, size, &sid, GFP_KERNEL);" in s:
-              print('[skip] Fix #1 (timing setprocattr): ya aplicado')
-          elif s.count(OLD1) == 1:
-              open(HOOKS, 'w', encoding='utf-8', errors='surrogateescape').write(s.replace(OLD1, NEW1, 1))
-              print('[ok] Fix #1 (timing setprocattr) aplicado')
-          else:
-              n = s.count(OLD1)
-              print(f'::warning::Fix #1: bloque esperado aparece {n} veces (se esperaba 1).')
-              i = s.find('my_setprocattr')
-              if i != -1: print(s[max(0, i - 50):i + 600])
-
-          SELFS = 'security/selinux/selinuxfs.c'
-          s2 = open(SELFS, encoding='utf-8', errors='surrogateescape').read()
-          OLD2 = """\t// apply to all app uids
-          \tif (likely(current_uid().val < 10000 || !ksu_selinux_hide_running))
-          \t\treturn sel_write_access(file, buf, size);"""
-          NEW2 = """\t// SELinux hide: responder siempre con la decision real en
-          \t// /sys/fs/selinux/access, para toda uid. Evita que Duck Detector/kknd
-          \t// (DirtySepolicy) vean aqui las reglas extra que KSU registra via
-          \t// ksu_fake_state().
-          \treturn sel_write_access(file, buf, size);"""
-          if "// SELinux hide: responder siempre con la decision real" in s2:
-              print('[skip] Fix #2 (DirtySepolicy access) ya aplicado')
-          elif s2.count(OLD2) == 1:
-              open(SELFS, 'w', encoding='utf-8', errors='surrogateescape').write(s2.replace(OLD2, NEW2, 1))
-              print('[ok] Fix #2 (DirtySepolicy access) aplicado')
-          else:
-              n = s2.count(OLD2)
-              print(f'::warning::Fix #2: bloque esperado aparece {n} veces (se esperaba 1).')
-              i = s2.find('my_write_access')
-              if i != -1: print(s2[max(0, i - 50):i + 500])
-          LEAKS_EOF
-
-      # ============================================================
-      # MEJORA 5: Simetría de statx (Chunqiu newfstatat:statx ratio)
-      # ============================================================
       - name: "Mejora 5 - Simetría statx (Chunqiu ratio -> ~1.0)"
         working-directory: kernel
         run: |
@@ -2028,7 +1963,6 @@ jobs:
           JOB_STATUS: ${{ job.status }}
           O_CHECKOUT: ${{ steps.checkout.outcome }}
           O_KSU: ${{ steps.ksu.outcome }}
-          O_LEAKS: ${{ steps.selinux_leaks.outcome }}
           O_NOMOUNT: ${{ steps.nomount.outcome }}
           O_NMCHECK: ${{ steps.nomount_check.outcome }}
           O_CONFIG: ${{ steps.config.outcome }}
@@ -2058,7 +1992,7 @@ jobs:
             echo
             echo "--- Resultado por fase ---"
             culprit=""
-            for s in CHECKOUT KSU LEAKS NOMOUNT NMCHECK CONFIG BUILD PACK UPLOAD; do
+            for s in CHECKOUT KSU NOMOUNT NMCHECK CONFIG BUILD PACK UPLOAD; do
               v="O_$s"
               printf '%-10s %s\n' "$s" "${!v:-n/d}"
               if [ -z "$culprit" ] && [ "${!v}" = "failure" ]; then culprit="$S"; fi
