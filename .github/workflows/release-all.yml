@@ -1,0 +1,176 @@
+name: Release All — TechMaster Kernel (Xiaomi 11U)
+run-name: "Release All · Nova=${{ inputs.build_sukisu_nova }} · HyperOS=${{ inputs.build_hyperos }} · BakaSU=${{ inputs.build_bakasu }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_sukisu_nova:
+        description: "1. Compilar SukiSU-Nova (PROBAR.yml)"
+        type: boolean
+        default: true
+      build_hyperos:
+        description: "2. Compilar HyperOS híbrido (Prueba.yml)"
+        type: boolean
+        default: true
+      build_bakasu:
+        description: "3. Compilar BakaSU (xiaomi11-ultra.yml)"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Tag del Release (vacío = techmaster-11u-<run_number>)"
+        type: string
+        default: ""
+      release_title:
+        description: "Título del Release (vacío = automático)"
+        type: string
+        default: ""
+      release_notes:
+        description: "Nota extra (opcional, va al inicio)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_REPO: TechMaster27/TechMaster-Kernel-Xiaomi-11U
+
+jobs:
+  # ── 1. SukiSU-Nova (PROBAR.yml) ─────────────────────────────────────
+  sukisu-nova:
+    name: "Build · SukiSU-Nova"
+    if: ${{ inputs.build_sukisu_nova }}
+    uses: ./.github/workflows/PROBAR.yml
+    with:
+      publish_release: "false" # El release lo hace el job final unificado
+      fgetpriority_enable: "true"
+      vpnhide_enable: "true"
+      nomount_enable: "true"
+
+  # ── 2. HyperOS híbrido (Prueba.yml) ─────────────────────────────────
+  hyperos:
+    name: "Build · HyperOS (híbrido)"
+    if: ${{ inputs.build_hyperos }}
+    uses: ./.github/workflows/Prueba.yml
+    with:
+      kernel_ref: "HOS4-A17"
+      defconfig: "vendor/star2_defconfig"
+      root_mode: "KSU-Susfs"
+      nomount: true
+
+  # ── 3. BakaSU (xiaomi11-ultra.yml) ──────────────────────────────────
+  bakasu:
+    name: "Build · BakaSU"
+    if: ${{ inputs.build_bakasu }}
+    uses: ./.github/workflows/xiaomi11-ultra.yml
+
+  # ── 4. Juntar los ZIPs limpios y subir el Release ───────────────────
+  publish-release:
+    name: "Publish GitHub Release"
+    needs: [sukisu-nova, hyperos, bakasu]
+    if: |
+      always() &&
+      (needs.sukisu-nova.result == 'success' || needs.hyperos.result == 'success' || needs.bakasu.result == 'success')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar artifacts compilados
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+          merge-multiple: true
+          pattern: "Star-*" # Descarga Star-SukiSU-Nova-Tech, Star-Kernel-HyperOS-Tech y Star-Kernel-BakaSU-Tech
+
+      - name: Preparar solo ZIPs AnyKernel3 (sin ZIPs anidados)
+        id: zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf release_assets work_extract
+          mkdir -p release_assets work_extract
+
+          find artifacts -type f -name '*.zip' | while IFS= read -r z; do
+            base="$(basename "$z")"
+            out_dir="work_extract/${base%.zip}"
+            mkdir -p "$out_dir"
+            unzip -q -o "$z" -d "$out_dir"
+
+            # Si adentro hay un único .zip flasheable (caso ZIP dentro de ZIP), promuévelo
+            inner_count=$(find "$out_dir" -maxdepth 2 -type f -name '*.zip' | wc -l)
+            if [ ! -f "$out_dir/anykernel.sh" ] && [ "$inner_count" -eq 1 ]; then
+              inner_zip=$(find "$out_dir" -maxdepth 2 -type f -name '*.zip' | head -n1)
+              cp -f "$inner_zip" "release_assets/$(basename "$inner_zip")"
+            else
+              cp -f "$z" "release_assets/$base"
+            fi
+          done
+
+          # Evitar subir ningún .zip que contenga otro .zip dentro
+          for f in release_assets/*.zip; do
+            [ -e "$f" ] || continue
+            if unzip -Z1 "$f" | grep -qE '\.zip$'; then
+              echo "::error::Se detectó un ZIP anidado en $f; abortando para no subir basura"
+              exit 1
+            fi
+          done
+
+          ls -lh release_assets/
+          COUNT=$(find release_assets -maxdepth 1 -type f -name '*.zip' | wc -l)
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+          test "$COUNT" -gt 0
+
+      - name: Crear / actualizar Release en TechMaster-Kernel-Xiaomi-11U
+        env:
+          GH_TOKEN: ${{ secrets.TECHMASTER_TOKEN }}
+          GH_REPO: ${{ env.RELEASE_REPO }}
+          EXTRA_NOTES: ${{ inputs.release_notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.release_tag }}"
+          [ -n "$TAG" ] || TAG="techmaster-11u-${{ github.run_number }}"
+
+          TITLE="${{ inputs.release_title }}"
+          [ -n "$TITLE" ] || TITLE="TechMaster Kernel Xiaomi 11U (star) #${{ github.run_number }}"
+
+          NOTES=release_notes.md
+          : > "$NOTES"
+          if [ -n "$EXTRA_NOTES" ]; then printf '%s\n\n' "$EXTRA_NOTES" >> "$NOTES"; fi
+
+          # section <patrón zip> <nombre> <kernel> <root> <vpnhide> <compatibilidad> <android> [fgetpriority]
+          section() {
+            compgen -G "release_assets/$1" >/dev/null || return 0
+            {
+              echo "### $2"
+              echo "- Kernel Versión: $3"
+              echo "- Root: $4"
+              echo "- Susfs: 2.4.0"
+              echo "- Nomount: 2.4.1"
+              echo "- Fgetpriority: ${8:-Yes}"
+              echo "- Vpnhide: $5"
+              echo "- Compatibility: $6"
+              echo "- Android: $7"
+              echo
+            } >> "$NOTES"
+          }
+
+          # La versión del kernel SukiSU se lee del Image ya compilado
+          SUKI_VER=""
+          for z in release_assets/star-SukiSU-Nova-*.zip; do
+            [ -e "$z" ] || continue
+            SUKI_VER=$(unzip -p "$z" Image.gz | gunzip | grep -aoE 'Linux version 5\.4\.[0-9]+' | awk '{print $3}' | sort -u | tr '\n' ' ' | sed 's/ $//') || true
+          done
+
+          section 'Kernel-BakaSU-*.zip' "Kernel-BakaSU-TechMaster-11U" "5.4.295" "BakaSU-v1.0.0_35354" "Yes" "Best for MIUI 14 - HyperOS 3" "14 - 16"
+          section 'Kernel-HyperOS-*.zip' "Kernel-HyperOS-TechMaster-11U" "5.4.302" "BakaSU-v1.0.0_35354" "Yes" "MIUI 14 - HyperOS 4" "14 - 17"
+          section 'star-SukiSU-Nova-*.zip' "Star-SukiSU-Nova-Tech-11U" "${SUKI_VER:-5.4}" "SukiSU-Nova-v3.0.1_35203 (built-in 30201)" "Yes" "MIUI 14 - HyperOS 4" "14 - 17"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" --title "$TITLE" --notes-file "$NOTES"
+          fi
+
+          gh release upload "$TAG" release_assets/*.zip --clobber
+          echo "Release publicado en https://github.com/${GH_REPO}/releases/tag/${TAG}"
